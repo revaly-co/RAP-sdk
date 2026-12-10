@@ -7,6 +7,10 @@ post-generation step in `pipeline/generate.sh` is a third sanctioned way to adju
 core, beside generator flags and template overrides, under the rules in
 [Amendment](#amendment--2026-11-27-sc-1020-post-generation-steps) below. Text only: no generated
 file, pipeline script or SDK behaviour changes.
+**Proposed exception:** the ADR-SDK-020 amendment of 2026-12-10 (SC-1078, OQ-20), not yet
+ratified, would use post-generation steps for .NET, Java and Go model text forms where a template
+override would need a new model template fork that changes every model (its decision 4).
+Until it is ratified, the order in the amendment below applies unchanged.
 **Source:** RFC-046 §11 OQ-1 (build gate confirmed at the approval walk); evidence:
 [`../generator-bakeoff.md`](../generator-bakeoff.md) (2026-07-14 — hands-on generation of all
 six cores + July-2026 market research verified against primary sources)

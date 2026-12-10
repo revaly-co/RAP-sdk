@@ -52,6 +52,20 @@ Building *on* the SDK rather than *in* it? The path is shorter:
 4. `failover-contract.md` — the normative contract, when a boundary question comes up.
 5. `../AGENTS.md` — the whole contract on one page, for AI coding agents (and fast skimmers).
 
+## Status snapshot (2026-12-10)
+
+- **ADR-SDK-020 amendment proposed (SC-1078, OQ-20), not yet ratified.** Platform spec
+  v2.22.0+27181a3 (2026-12-08), and v2.23.0+01505ac after it, return a full replacement card
+  number, `replacementCardNumber`, on charge and authorize responses. The SDKs still pin
+  v2.21.0+66e302b (re-pin issue #135 is open). The SDK's logs and wire traces already print the
+  new field as `[scrubbed]`, but the generated models' text forms in .NET, Java, PHP, Python and
+  TypeScript would print it verbatim, as they already print the card number and verification
+  value a caller sends. The amendment proposes that every SDK's model text forms print
+  `[scrubbed]` for card numbers and verification values, with the values and the JSON unchanged,
+  through post-generation steps and edits to the existing PHP, Python and TypeScript model
+  template forks. Text only: nothing in the SDKs changes with it. Once it is ratified, one pull
+  request carries the re-pin to v2.23.0, the redaction and its tests.
+
 ## Status snapshot (2026-11-27)
 
 - **Released 2026-11-27 off `716aa01` (PR #130, SC-1018):** Python 0.11.2 and PHP 0.12.2, a
