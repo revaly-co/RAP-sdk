@@ -44,6 +44,32 @@ fail_if_found() {
   [ "$rc" -eq 1 ] || die "$msg"
 }
 
+# ADR-SDK-020 amendment of 2026-12-10 (SC-1078): the card fields whose value a generated
+# model's text form prints as [scrubbed] (decision 3: full and masked card numbers and
+# verification values). One entry per model, <Model>:<json name>[,<json name>...]. The
+# .NET, Java and Python steps below derive their file and member names from it; the PHP,
+# Python to_str() and TypeScript template forks carry the same JSON names, and
+# check_card_field_list() fails generation when a fork's list differs from this one. A card
+# field that a later spec adds joins this list by amending ADR-SDK-020 (decision 3).
+CARD_FIELDS="CreditCard:number,cardVerificationCode PaymentMethodRecacheRequestPaymentMethodCreditCard:verificationValue RtnDataAdditionalTransactionData:fullPan PaymentMethodResponse:creditCardNumber,replacementCardNumber,cvv PaymentMethodWriteResponse:creditCardNumber,cvv TransactionListPaymentMethod:creditCardNumber"
+# The distinct JSON names of CARD_FIELDS, in first-seen order, quoted and comma-separated:
+# the exact list literal each template fork emits.
+CARD_FIELD_NAMES_LITERAL=$(for e in $CARD_FIELDS; do tr ',' '\n' <<< "${e#*:}"; done | awk '!seen[$0]++ { printf "%s\047%s\047", (n++ ? ", " : ""), $0 }')
+
+# snake_case Name : the python generator's file and field naming (CreditCard -> credit_card).
+snake_case() { sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' <<< "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# check_card_field_list FILE... : each FILE must carry the CARD_FIELD_NAMES_LITERAL list
+# exactly once (the template fork's copy of CARD_FIELDS).
+check_card_field_list() {
+  local f n
+  for f in "$@"; do
+    [ -f "$f" ] || die "$f not found: the card-field list check (ADR-SDK-020 amendment) has no target."
+    n=$(grep -c -F -- "[$CARD_FIELD_NAMES_LITERAL]" "$f" || true)
+    [ "$n" = "1" ] || die "$f does not carry the card-field list [$CARD_FIELD_NAMES_LITERAL] exactly once (found $n): the template fork and CARD_FIELDS in pipeline/generate.sh differ (ADR-SDK-020 amendment)."
+  done
+}
+
 usage() {
   sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
@@ -250,6 +276,319 @@ PERL
     EXPECT=$((PHP_LINES - 3 * PHP_THROWS - 4 * PHP_COERCE - 4 * PHP_ENTRIES - 9 * PHP_ENUMS))
     N=$(cat -- "${PHP_RTN[@]}" | wc -l | tr -d ' ')
     [ "$N" = "$EXPECT" ] || die "$PHP_MODELS/RtnData*.php has $N lines after the SC-1018 step, expected $EXPECT ($PHP_LINES less 3 x $PHP_THROWS setter checks, 4 x $PHP_COERCE coercions, 4 x $PHP_ENTRIES rule entries, 9 x $PHP_ENUMS value-list entries): the step removed or added other lines."
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078): the model_generic.mustache fork's
+    # __toString() and __debugInfo() print [scrubbed] for the card fields; its list must
+    # match CARD_FIELDS.
+    check_card_field_list "$PHP_MODELS/CreditCard.php" "$PHP_MODELS/PaymentMethodResponse.php"
+  fi
+  if [ "$LANG_ID" = "dotnet" ]; then
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 4: a model's ToString() prints
+    # [scrubbed] in place of a non-null card field (CARD_FIELDS). The stock model template
+    # prints every property verbatim and selects no field by name, and forking it would
+    # take on the template that emits every model's properties, constructors and equality;
+    # the amendment makes this step an exception to the ADR-SDK-023 order for that reason.
+    # In the named Model/*.cs files only, inside the pinned image, it rewrites the one
+    # ToString() line of each listed property from `.Append(X)` to
+    # `.Append(X != null ? "[scrubbed]" : null)`, so a null or absent value prints as
+    # today (nothing). Values, properties and the JSON converters are untouched; a parent's
+    # ToString() calls the nested model's, so nested models are covered. Generation fails if
+    # a file or a property's ToString() line is missing or not unique, if an unredacted
+    # line survives, or if a file's line count moves. Re-check on any generator upgrade.
+    DN_MODELS="$OUT_DIR/src/Revaly.Sdk.Core/Model"
+    DN_FILES=(); DN_MAP=""
+    for ENTRY in $CARD_FIELDS; do
+      F="$DN_MODELS/${ENTRY%%:*}.cs"
+      [ -f "$F" ] || die "$F not found: a CARD_FIELDS model was renamed or removed; amend ADR-SDK-020 decision 3 and CARD_FIELDS."
+      PROPS=""
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        P="${NAME^}"
+        N=$(count_matches "sb\.Append\(\"  $P: \"\)\.Append\($P\)\.Append\(" "$F")
+        [ "$N" = "1" ] || die "$F has $N ToString() lines for $P, expected 1: the SC-1078 step cannot redact it (ADR-SDK-020 amendment)."
+        PROPS="${PROPS:+$PROPS|}$P"
+      done
+      DN_FILES+=( "$F" ); DN_MAP="${DN_MAP:+$DN_MAP;}${ENTRY%%:*}.cs=$PROPS"
+    done
+    DN_LINES=$(cat -- "${DN_FILES[@]}" | wc -l | tr -d ' ')
+    # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+    docker run --rm -i $DOCKER_USER --entrypoint perl \
+      -e "REDACT_MAP=$DN_MAP" -v "$HOST_REPO:/local" -w /local \
+      "$IMAGE_REF" -0777 -i -p - "${DN_FILES[@]}" <<'PERL'
+BEGIN { %map = map { split /=/, $_, 2 } split /;/, $ENV{REDACT_MAP}; }
+($base) = $ARGV =~ m{([^/]+)$}; $p = $map{$base};
+s/^(            sb\.Append\("  ($p): "\)\.Append\()\2\)/${1}$2 != null ? "[scrubbed]" : null)/mg;
+PERL
+    for ENTRY in $CARD_FIELDS; do
+      F="$DN_MODELS/${ENTRY%%:*}.cs"
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        P="${NAME^}"
+        N=$(count_matches "sb\.Append\(\"  $P: \"\)\.Append\($P != null \? \"\[scrubbed\]\" : null\)\.Append\(" "$F")
+        [ "$N" = "1" ] || die "$F: the SC-1078 step did not redact the ToString() line of $P (ADR-SDK-020 amendment)."
+      done
+    done
+    fail_if_found "sb\.Append\(\"  ([A-Za-z]+): \"\)\.Append\(($(sed -E 's/[^ ]*://g; s/,/|/g; s/ /|/g' <<< "$CARD_FIELDS" | sed -E 's/(^|\|)([a-z])/\1\u\2/g'))\)\." \
+      "an unredacted ToString() line for a card field survived in $DN_MODELS (lines above): extend the SC-1078 step (ADR-SDK-020 amendment)." \
+      "${DN_FILES[@]}"
+    N=$(cat -- "${DN_FILES[@]}" | wc -l | tr -d ' ')
+    [ "$N" = "$DN_LINES" ] || die "the SC-1078 step changed the line count of the redacted .NET models from $DN_LINES to $N: it removed or added lines."
+  fi
+  if [ "$LANG_ID" = "java" ]; then
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 4: a model's toString() prints
+    # [scrubbed] in place of a card field (CARD_FIELDS) that holds a value. The stock
+    # pojo.mustache prints every field verbatim and selects no field by name, and forking
+    # it would take on the template that emits every model; the amendment makes this step
+    # an exception to the ADR-SDK-023 order for that reason. In the named model/*.java
+    # files only, inside the pinned image, it rewrites the one toString() line of each
+    # listed field: a String field prints `[scrubbed]` when non-null (null prints "null" as
+    # today); a JsonNullable<String> field prints `[scrubbed]` only when its value is
+    # present and non-null, so an absent field (JsonNullable.undefined) and an explicit
+    # null (JsonNullable[null]) print as today. Values, getters, Jackson and
+    # toUrlQueryString() are untouched; a parent's toString() calls the nested model's.
+    # Generation fails if a file, a field declaration of either type, or a field's
+    # toString() line is missing or not unique, if an unredacted line survives, or if a
+    # file's line count moves. Re-check on any generator upgrade.
+    JV_MODELS="$OUT_DIR/src/main/java/co/revaly/sdk/core/model"
+    JV_FILES=(); JV_MAP=""
+    for ENTRY in $CARD_FIELDS; do
+      F="$JV_MODELS/${ENTRY%%:*}.java"
+      [ -f "$F" ] || die "$F not found: a CARD_FIELDS model was renamed or removed; amend ADR-SDK-020 decision 3 and CARD_FIELDS."
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        N=$(count_matches "^  private (String $NAME;|JsonNullable<String> $NAME = JsonNullable\.<String>undefined\(\);)" "$F")
+        [ "$N" = "1" ] || die "$F declares $NAME $N times as String or JsonNullable<String>, expected 1: the SC-1078 step does not handle its type (ADR-SDK-020 amendment)."
+        N=$(count_matches "sb\.append\(\"    $NAME: \"\)\.append\(toIndentedString\($NAME\)\)\.append\(" "$F")
+        [ "$N" = "1" ] || die "$F has $N toString() lines for $NAME, expected 1: the SC-1078 step cannot redact it (ADR-SDK-020 amendment)."
+      done
+      JV_FILES+=( "$F" ); JV_MAP="${JV_MAP:+$JV_MAP;}${ENTRY%%:*}.java=$(tr ',' '|' <<< "${ENTRY#*:}")"
+    done
+    JV_LINES=$(cat -- "${JV_FILES[@]}" | wc -l | tr -d ' ')
+    # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+    docker run --rm -i $DOCKER_USER --entrypoint perl \
+      -e "REDACT_MAP=$JV_MAP" -v "$HOST_REPO:/local" -w /local \
+      "$IMAGE_REF" -0777 -i -p - "${JV_FILES[@]}" <<'PERL'
+BEGIN { %map = map { split /=/, $_, 2 } split /;/, $ENV{REDACT_MAP}; }
+($base) = $ARGV =~ m{([^/]+)$};
+for $f (split /\|/, $map{$base}) {
+  $expr = /^  private JsonNullable<String> \Q$f\E = /m
+    ? "$f != null && $f.isPresent() && $f.get() != null ? \"[scrubbed]\" : $f"
+    : "$f == null ? null : \"[scrubbed]\"";
+  s/^(    sb\.append\("    \Q$f\E: "\)\.append\(toIndentedString\()\Q$f\E\)\)/${1}$expr))/m;
+}
+PERL
+    for ENTRY in $CARD_FIELDS; do
+      F="$JV_MODELS/${ENTRY%%:*}.java"
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        N=$(count_matches "sb\.append\(\"    $NAME: \"\)\.append\(toIndentedString\($NAME (== null \? null : \"\[scrubbed\]\"|!= null && $NAME\.isPresent\(\) && $NAME\.get\(\) != null \? \"\[scrubbed\]\" : $NAME)\)\)\.append\(" "$F")
+        [ "$N" = "1" ] || die "$F: the SC-1078 step did not redact the toString() line of $NAME (ADR-SDK-020 amendment)."
+      done
+    done
+    fail_if_found "sb\.append\(\"    [A-Za-z]+: \"\)\.append\(toIndentedString\(($(sed -E 's/[^ ]*://g; s/,/|/g; s/ /|/g' <<< "$CARD_FIELDS"))\)\)" \
+      "an unredacted toString() line for a card field survived in $JV_MODELS (lines above): extend the SC-1078 step (ADR-SDK-020 amendment)." \
+      "${JV_FILES[@]}"
+    N=$(cat -- "${JV_FILES[@]}" | wc -l | tr -d ' ')
+    [ "$N" = "$JV_LINES" ] || die "the SC-1078 step changed the line count of the redacted Java models from $JV_LINES to $N: it removed or added lines."
+  fi
+  if [ "$LANG_ID" = "python" ]; then
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 4: pydantic's repr() and str()
+    # leave the card fields (CARD_FIELDS) out. pydantic's documented switch is
+    # `repr=False` on the field, and a template cannot add it to one field because the
+    # generator hands the template each field declaration as one precomputed string (the
+    # SC-886 reason). In the named models/*.py files only, inside the pinned image, this
+    # step inserts `repr=False, ` as the first argument of the assigned `= Field(` of each
+    # listed field. model_dump(), to_dict() and to_json() are untouched; to_str() is the
+    # model_generic.mustache fork's (its card-field list is checked below). Generation
+    # fails if a file or a field declaration is missing or not unique, if a listed field
+    # lacks repr=False afterwards, if any other line gains it, or if a file's line count
+    # moves. Re-check on any generator upgrade.
+    PY_FILES=(); PY_MAP=""; PY_COUNT=0
+    for ENTRY in $CARD_FIELDS; do
+      F="$PY_MODELS/$(snake_case "${ENTRY%%:*}").py"
+      [ -f "$F" ] || die "$F not found: a CARD_FIELDS model was renamed or removed; amend ADR-SDK-020 decision 3 and CARD_FIELDS."
+      FIELDS=""
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        S=$(snake_case "$NAME")
+        N=$(count_matches "^    $S: .* = Field\(" "$F")
+        [ "$N" = "1" ] || die "$F declares $S $N times with an assigned Field(...), expected 1: the SC-1078 step cannot mark it (ADR-SDK-020 amendment)."
+        FIELDS="${FIELDS:+$FIELDS|}$S"; PY_COUNT=$((PY_COUNT + 1))
+      done
+      PY_FILES+=( "$F" ); PY_MAP="${PY_MAP:+$PY_MAP;}$(basename "$F")=$FIELDS"
+    done
+    fail_if_found 'Field\(repr=False' "repr=False is already in a redacted Python model before the SC-1078 step (lines above): the generator or a template changed; re-check the step." "${PY_FILES[@]}"
+    PY_LINES=$(cat -- "${PY_FILES[@]}" | wc -l | tr -d ' ')
+    # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+    docker run --rm -i $DOCKER_USER --entrypoint perl \
+      -e "REDACT_MAP=$PY_MAP" -v "$HOST_REPO:/local" -w /local \
+      "$IMAGE_REF" -0777 -i -p - "${PY_FILES[@]}" <<'PERL'
+BEGIN { %map = map { split /=/, $_, 2 } split /;/, $ENV{REDACT_MAP}; }
+($base) = $ARGV =~ m{([^/]+)$}; $p = $map{$base};
+s/^(    (?:$p): [^\n]*? = Field\()/${1}repr=False, /mg;
+PERL
+    for ENTRY in $CARD_FIELDS; do
+      F="$PY_MODELS/$(snake_case "${ENTRY%%:*}").py"
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        S=$(snake_case "$NAME")
+        N=$(count_matches "^    $S: .* = Field\(repr=False, " "$F")
+        [ "$N" = "1" ] || die "$F: the SC-1078 step did not mark $S with repr=False (ADR-SDK-020 amendment)."
+      done
+    done
+    N=$(count_matches 'Field\(repr=False' "${PY_FILES[@]}")
+    [ "$N" = "$PY_COUNT" ] || die "the SC-1078 step wrote repr=False $N times in the redacted Python models, expected $PY_COUNT (one per card field)."
+    N=$(cat -- "${PY_FILES[@]}" | wc -l | tr -d ' ')
+    [ "$N" = "$PY_LINES" ] || die "the SC-1078 step changed the line count of the redacted Python models from $PY_LINES to $N: it removed or added lines."
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 4, union wrappers: a wrapper
+    # prints its own to_str(), pprint.pformat(self.model_dump()), which dumps the wrapped
+    # model under python field names. The oneOf fork (model_oneof.mustache) prints it
+    # through its own _scrub_card_fields(); the transaction-lookup wrappers come from the
+    # stock anyOf template. A fork of model_anyof.mustache could make this change and would
+    # touch only those files, but decision 4 forks no new model template ("elsewhere it is a
+    # post-generation step"), so this step is an exception to the ADR-SDK-023 order, recorded
+    # in its step table. It edits them: every
+    # models/*.py whose to_str() still returns the unaliased dump gets that line changed to
+    # pass the dump through _scrub_card_fields(), and a module-level _CARD_FIELDS list
+    # (CARD_FIELDS), _CARD_FIELD_KEYS (each name and its snake_case form) and
+    # _scrub_card_fields() appended. Inside the pinned image. Generation fails if no file
+    # matches (the premise changed), if a target lacks `import re` or `import pprint`, if an
+    # unredacted wrapper to_str() survives anywhere in models/, or if a target's line count
+    # is not the old count plus the appended block.
+    mapfile -t PY_WRAPPERS < <(grep -l -E '^        return pprint\.pformat\(self\.model_dump\(\)\)$' "$PY_MODELS"/*.py || true)
+    [ "${#PY_WRAPPERS[@]}" -gt 0 ] || die "no model in $PY_MODELS has the stock anyOf to_str() the SC-1078 wrapper step edits: the generator or the spec changed; re-check the step (ADR-SDK-020 amendment)."
+    PY_WRAPPER_BLOCK=$(printf '%s\n' \
+      "" \
+      "" \
+      "# ADR-SDK-020 amendment of 2026-12-10 (SC-1078): appended by the post-generation step in" \
+      "# pipeline/generate.sh. to_str() replaces the value of each card field (CARD_FIELDS) by" \
+      "# [scrubbed] at every depth; the wrapper's model_dump() keys the wrapped model by python" \
+      "# field name, so the snake_case form of each name is matched too." \
+      "_CARD_FIELDS = frozenset([$CARD_FIELD_NAMES_LITERAL])" \
+      "_CARD_FIELD_KEYS = _CARD_FIELDS | frozenset(re.sub(r\"(?<!^)(?=[A-Z])\", \"_\", name).lower() for name in _CARD_FIELDS)" \
+      "" \
+      "" \
+      "def _scrub_card_fields(value: object) -> object:" \
+      "    \"\"\"Copies a dumped wrapper tree with the value of each card field that holds one" \
+      "    replaced by [scrubbed], at every depth.\"\"\"" \
+      "    if isinstance(value, dict):" \
+      "        return {" \
+      "            key: \"[scrubbed]\" if key in _CARD_FIELD_KEYS and item is not None else _scrub_card_fields(item)" \
+      "            for key, item in value.items()" \
+      "        }" \
+      "    if isinstance(value, (list, tuple)):" \
+      "        return [_scrub_card_fields(item) for item in value]" \
+      "    return value")
+    PY_WRAPPER_BLOCK_LINES=$(printf '%s\n' "$PY_WRAPPER_BLOCK" | wc -l | tr -d ' ')
+    for F in "${PY_WRAPPERS[@]}"; do
+      for IMP in re pprint; do
+        N=$(count_matches "^import $IMP( |$)" "$F")
+        [ "$N" -ge 1 ] || die "$F does not import $IMP at module level: the SC-1078 wrapper step's appended code would fail (ADR-SDK-020 amendment)."
+      done
+      N=$(count_matches '^        return pprint\.pformat\(self\.model_dump\(\)\)$' "$F")
+      [ "$N" = "1" ] || die "$F has $N unaliased to_str() returns, expected 1: the SC-1078 wrapper step cannot edit it."
+      fail_if_found '^_CARD_FIELDS = |^def _scrub_card_fields\(' "$F already defines the SC-1078 wrapper helpers (lines above): the step would duplicate them." "$F"
+      L0=$(wc -l < "$F" | tr -d ' ')
+      # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+      docker run --rm -i $DOCKER_USER --entrypoint perl \
+        -v "$HOST_REPO:/local" -w /local \
+        "$IMAGE_REF" -0777 -i -p - "$F" <<'PERL'
+s/^        return pprint\.pformat\(self\.model_dump\(\)\)$/        return pprint.pformat(_scrub_card_fields(self.model_dump()))/m;
+PERL
+      # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+      printf '%s\n' "$PY_WRAPPER_BLOCK" | docker run --rm -i $DOCKER_USER --entrypoint sh \
+        -v "$HOST_REPO:/local" -w /local \
+        "$IMAGE_REF" -c "cat >> '/local/$F'"
+      N=$(wc -l < "$F" | tr -d ' ')
+      [ "$N" = "$((L0 + PY_WRAPPER_BLOCK_LINES))" ] || die "$F has $N lines after the SC-1078 wrapper step, expected $((L0 + PY_WRAPPER_BLOCK_LINES)): the step removed or added other lines."
+      check_card_field_list "$F"
+    done
+    fail_if_found '^        return pprint\.pformat\(self\.model_dump\(\)\)$' \
+      "an unredacted wrapper to_str() survived in $PY_MODELS (lines above): extend the SC-1078 wrapper step (ADR-SDK-020 amendment)." \
+      "$PY_MODELS"/*.py
+    check_card_field_list "$PY_MODELS/credit_card.py" "$PY_MODELS/payment_method_response.py" "$PY_MODELS/list_transactions200_response_inner.py"
+  fi
+  if [ "$LANG_ID" = "typescript" ]; then
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078): the modelGeneric.mustache fork's
+    # <Model>FromJSONTyped gives each response object a non-enumerable util.inspect method
+    # that prints [scrubbed] for the card fields; its list must match CARD_FIELDS.
+    check_card_field_list "$OUT_DIR/models/CreditCard.ts" "$OUT_DIR/models/PaymentMethodResponse.ts"
+  fi
+  if [ "$LANG_ID" = "go" ]; then
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 4: Go prints an optional
+    # field (*string, NullableString) as a pointer address, never the value, so only the
+    # two models whose card field is a plain string need a change: CreditCard.Number and
+    # PaymentMethodRecacheRequestPaymentMethodCreditCard.VerificationValue. Go's text form
+    # is fmt's default (no model defines String() or GoString()), and a template cannot
+    # select models by name, so forking model.mustache would add both methods to every
+    # model; the amendment makes this step an exception to the ADR-SDK-023 order for that
+    # reason. Inside the pinned image it appends String() and GoString() to those two files
+    # only: each formats a method-free copy (the generated _<Model> type) with the field
+    # replaced by [scrubbed] when it is not empty. Value receivers, because
+    # PaymentMethodRecacheRequest holds its payment method, and that its card, by value,
+    # and fmt finds only value-receiver methods on a field held by value. Values, getters
+    # and MarshalJSON are untouched. Generation fails if a file, its _<Model> type or the
+    # plain string field is missing, or if either method already exists. It also checks the
+    # premise for every CARD_FIELDS entry: each listed field must be a *string or
+    # NullableString (printed as a pointer), or one of the two plain strings this step
+    # redacts; any other type, or a listed field that became a plain string, fails generation
+    # and needs an ADR-SDK-020 amendment, so a card value can never start printing silently.
+    GO_REDACTED=" CreditCard.Number PaymentMethodRecacheRequestPaymentMethodCreditCard.VerificationValue "
+    for ENTRY in $CARD_FIELDS; do
+      MODEL="${ENTRY%%:*}"; F="$OUT_DIR/model_$(snake_case "$MODEL").go"
+      [ -f "$F" ] || die "$F not found: a CARD_FIELDS model was renamed or removed; amend ADR-SDK-020 decision 3 and CARD_FIELDS."
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        GF="${NAME^}"
+        TYPES=$(grep -E "^	$GF [^ ]+ \`json:\"$NAME[,\"]" "$F" | awk '{print $2}' || true)
+        [ "$(printf '%s\n' "$TYPES" | grep -c .)" = "1" ] || die "$F declares the card field $GF (json $NAME) $(printf '%s\n' "$TYPES" | grep -c .) times, expected 1: the SC-1078 step cannot check its type (ADR-SDK-020 amendment)."
+        case "$TYPES" in
+          '*string'|NullableString) ;;
+          string)
+            case "$GO_REDACTED" in
+              *" $MODEL.$GF "*) ;;
+              *) die "$F: the card field $GF is now a plain string, which %v, %+v and %#v print in full; the SC-1078 step only redacts$GO_REDACTED(amend ADR-SDK-020 decision 4 and extend the step)." ;;
+            esac ;;
+          *) die "$F: the card field $GF has type $TYPES, which the SC-1078 step does not handle (ADR-SDK-020 amendment decision 4)." ;;
+        esac
+      done
+    done
+    for ENTRY in CreditCard:Number:model_credit_card.go \
+                 PaymentMethodRecacheRequestPaymentMethodCreditCard:VerificationValue:model_payment_method_recache_request_payment_method_credit_card.go; do
+      IFS=: read -r MODEL FIELD FILE <<< "$ENTRY"
+      F="$OUT_DIR/$FILE"
+      [ -f "$F" ] || die "$F not found: the SC-1078 step's Go target was renamed or removed (ADR-SDK-020 amendment)."
+      N=$(count_matches "^type _$MODEL $MODEL$" "$F")
+      [ "$N" = "1" ] || die "$F has no method-free type _$MODEL: the SC-1078 step cannot format a copy (ADR-SDK-020 amendment)."
+      N=$(count_matches "^	$FIELD string \`" "$F")
+      [ "$N" = "1" ] || die "$F has no plain string field $FIELD: the SC-1078 step's premise changed; re-read ADR-SDK-020 amendment decision 4."
+      fail_if_found "^func \(o \*?$MODEL\) (String|GoString)\(\) string" "$F already defines String() or GoString() (lines above): the SC-1078 step would duplicate it." "$F"
+      # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+      printf '%s\n' \
+        "// String prints the model for the %v, %+v and %s verbs with $FIELD replaced by" \
+        "// [scrubbed] when it is set (ADR-SDK-020 amendment of 2026-12-10). It formats a" \
+        "// method-free copy, so the value, its getters and MarshalJSON are unchanged. Added by" \
+        "// the SC-1078 post-generation step in pipeline/generate.sh." \
+        "func (o $MODEL) String() string {" \
+        "	c := _$MODEL(o)" \
+        "	if c.$FIELD != \"\" {" \
+        "		c.$FIELD = \"[scrubbed]\"" \
+        "	}" \
+        "	return fmt.Sprintf(\"%+v\", c)" \
+        "}" \
+        "" \
+        "// GoString prints the model for the %#v verb with $FIELD replaced by [scrubbed] when" \
+        "// it is set (ADR-SDK-020 amendment of 2026-12-10), under the model's own type name." \
+        "func (o $MODEL) GoString() string {" \
+        "	c := _$MODEL(o)" \
+        "	if c.$FIELD != \"\" {" \
+        "		c.$FIELD = \"[scrubbed]\"" \
+        "	}" \
+        "	s := fmt.Sprintf(\"%#v\", c)" \
+        "	const copyType = \"core._$MODEL\"" \
+        "	if len(s) >= len(copyType) && s[:len(copyType)] == copyType {" \
+        "		s = \"core.$MODEL\" + s[len(copyType):]" \
+        "	}" \
+        "	return s" \
+        "}" \
+        | docker run --rm -i $DOCKER_USER --entrypoint sh \
+            -v "$HOST_REPO:/local" -w /local \
+            "$IMAGE_REF" -c "cat >> '/local/$F'"
+      N=$(count_matches "^func \(o $MODEL\) (String|GoString)\(\) string \{" "$F")
+      [ "$N" = "2" ] || die "$F: the SC-1078 step did not append String() and GoString() (found $N)."
+    done
   fi
   FILE_COUNT=$(find "$OUT_DIR" -type f | wc -l | tr -d ' ')
   echo "==> [$LANG_ID] done ($FILE_COUNT files)"

@@ -254,6 +254,46 @@ def test_rtn_data_card_material_is_sent_but_never_logged_or_traced(caplog, opera
     assert _pan_digit_runs(supplied) == 0, "seven digits of the test number in a row were logged"
 
 
+@pytest.mark.parametrize("operation", ["charge", "authorize"])
+def test_returned_replacement_card_number_is_scrubbed_in_logs_and_trace(caplog, operation):
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078): from spec v2.22.0 a charge or authorize
+    # response can carry the full replacement card number. The caller still reads it from the
+    # returned model; the debug log and the wire trace print it only as [scrubbed], through the
+    # allowlist scrubber (replacementCardNumber is not on the allowlist). SYNTHETIC: the spec's
+    # own example number.
+    replacement = "1078107910781079"
+    body = synthetic_data.transaction_dict(1)
+    body["paymentMethod"] = {
+        "replacementCardNumber": replacement,
+        "cardReplaced": True,
+        "expiryMonth": "12",
+        "expiryYear": "2031",
+    }
+    caplog.set_level(logging.DEBUG, logger="revaly_sdk")
+    events = []
+    mock = RapMockTransport()
+    getattr(mock, operation)().returns(200, json.dumps(body))
+
+    transaction = getattr(make_client(mock, wire_trace_hook=events.append), operation)(
+        payment_request(with_card=True)
+        if operation == "charge"
+        else AuthorizeRequest(amount=2500, merchant_transaction_id=SYNTHETIC_MTX, currency="USD")
+    )
+
+    assert transaction.payment_method.replacement_card_number == replacement
+    assert '"paymentMethod": {"replacementCardNumber": "[scrubbed]"' in caplog.text
+    assert len(events) == 1
+    traced = json.loads(events[0].scrubbed_response_body)["paymentMethod"]
+    assert traced["replacementCardNumber"] == "[scrubbed]"
+    surfaces = [caplog.text] + [record.getMessage() for record in caplog.records]
+    surfaces += [events[0].scrubbed_request_body or "", events[0].scrubbed_response_body or ""]
+    surfaces += [text for record in caplog.records for text in _record_texts(record)[0]]
+    for text in surfaces:
+        assert replacement not in text
+        assert replacement[:13] not in text
+        _assert_values_free(text)
+
+
 def test_silent_by_default_without_app_configuration(caplog):
     # Library etiquette: the revaly_sdk logger has only a NullHandler; nothing
     # propagates unless the application opts in. caplog captures at WARNING by

@@ -167,7 +167,9 @@ double charges come from — so every guarantee below is one you can rely on and
   the platform or the transport can prove.
 - **Logging is values-free by default.** Identifiers, statuses, classes and correlation IDs go to
   your logger; card data, keys and hosts stay out of it (PCI scope, ADR-SDK-020). A wire-trace
-  hook feeds your own structured observability with already-scrubbed payloads.
+  hook feeds your own structured observability with already-scrubbed payloads. Printing a model
+  object never shows a card number or verification value, while the fields and the JSON keep
+  the real values.
 - **Every API binding is generated.** The core is produced deterministically from a pinned,
   checksum-verified spec artifact, and CI fails the build on a one-byte drift between the
   committed core and a clean regeneration.

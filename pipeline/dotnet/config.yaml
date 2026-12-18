@@ -23,6 +23,13 @@
 # pom.mustache jackson precedent; Dependabot #33/#41 core halves (adding direct
 # DependencyInjection / Logging.Abstractions references to the generated csproj) are
 # rejected on the same rule, the runtime csproj carries those bumps directly.
+# pipeline/generate.sh text-form step (dotnet, 2026-12-18, SC-1078, ADR-SDK-020 amendment of
+# 2026-12-10, decision 4): in the six Model/*.cs files that CARD_FIELDS names, it changes the
+# ToString() line of each card field from `.Append(X)` to `.Append(X != null ? "[scrubbed]" :
+# null)`. A step, not a fork of the stock modelGeneric.mustache (which emits every model), as
+# the amendment's stated exception to the ADR-SDK-023 order. It runs inside the pinned image
+# and fails generation if a file or a ToString() line is missing or not unique, if an
+# unredacted line survives, or if a file's line count moves. Re-check on any generator upgrade.
 generatorName: csharp
 library: generichost # csharp default, kept explicit — `httpclient` library is officially Experimental
 

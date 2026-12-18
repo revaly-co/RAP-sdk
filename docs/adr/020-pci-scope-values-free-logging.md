@@ -1,10 +1,10 @@
 # ADR-SDK-020 — PCI Scope: Merchant-Side; SDK Obligation Is Values-Free Logging
 
 **Status:** Accepted — decided 2026-07-10 (OQ-13, Charles): the RFC approval explicitly covers the scope determination and the logging obligation; QSA/policy link is a tracked follow-up
-**Amendment:** proposed 2026-12-10 (SC-1078, OQ-20), not yet ratified: the generated models'
-text forms would print `[scrubbed]` for card numbers and verification values in every SDK
-language. See [Amendment](#amendment--2026-12-10-sc-1078-model-text-forms-redact-card-fields)
-below; until it is ratified, decision 3 applies unchanged.
+**Amendment:** accepted 2026-12-12 (SC-1078, OQ-20; the merge of PR #136 after review) and
+implemented 2026-12-18 with the re-pin to spec v2.25.0+cb8b7d1: the generated models' text forms
+print `[scrubbed]` for card numbers and verification values in every SDK language. See
+[Amendment](#amendment--2026-12-10-sc-1078-model-text-forms-redact-card-fields) below.
 **Source:** RFC-046 §9 / §11 OQ-13 / §12 approval notes · inline review thread (PCI authority, 2026-07-08)
 **Owner:** Leadership + Compliance (authority); SC Eng (obligations)
 
@@ -76,12 +76,12 @@ regardless.
 
 ## Amendment — 2026-12-10 (SC-1078): model text forms redact card fields
 
-**Status:** Proposed — drafted 2026-12-10 for ratification by Dimitri Pankov as RAP SDK author
-(SC-1078, tracked as OQ-20); the review of the pull request that carries it is the decision.
-Until it is ratified, decision 3 applies unchanged. Text only: no generated file, pipeline script
-or SDK behaviour changes with this amendment. It adds to the obligations in decision 3, which SC
-Eng owns (Owner line above); the scope determination and its authority (decisions 1 and 2) are
-untouched. No failover-contract change.
+**Status:** Accepted — drafted 2026-12-10 for ratification by Dimitri Pankov as RAP SDK author
+(SC-1078, tracked as OQ-20); the review of the pull request that carries it is the decision, and
+that pull request (#136) was approved and merged on 2026-12-12. Implemented 2026-12-18 (see
+[As executed](#as-executed--2026-12-18) at the end). It adds to the obligations in decision 3,
+which SC Eng owns (Owner line above); the scope determination and its authority (decisions 1 and
+2) are untouched. No failover-contract change.
 
 ### Context
 
@@ -137,7 +137,7 @@ untouched. No failover-contract change.
   `pojo.mustache`), and Go's text form is `fmt`'s default, as no Go model defines `String()` or
   `GoString()`; those three languages fork other templates only.
 
-### Decision (proposed)
+### Decision
 
 1. **Text forms redact the card fields.** In every SDK language, the text form of a generated
    model prints `[scrubbed]` in place of the value of each card field in the table above that
@@ -279,3 +279,54 @@ untouched. No failover-contract change.
   follow-up measures it on the regenerated cores, as PR #129 did for `rtnData`; any change is a
   separate decision.
 - No failover classification, error code or reconcile verdict changes.
+
+### As executed — 2026-12-18
+
+Implemented in one pull request with the re-pin (SC-1078), as decision 6 requires.
+
+- **Pin.** `spec/v2.25.0+cb8b7d1`, not v2.23.0+01505ac: v2.24.0 (EI-293) adds the optional
+  `RefundRequest.gatewayFields`, and v2.25.0 (SC-1169) describes the card vault's Account Updater
+  as a second source of `replacementCardNumber`, prose only. Neither adds a card field, so the
+  list in decision 3 is unchanged.
+- **One list.** Decision 3's list is `CARD_FIELDS` in `pipeline/generate.sh`. The .NET, Java and
+  Python steps derive their files and members from it, and generation fails when the PHP, Python
+  or TypeScript fork's copy of the list differs from it.
+- **Mechanisms**, as decision 4 states, with these details. .NET prints
+  `.Append(X != null ? "[scrubbed]" : null)`. Go's `String()` formats the method-free copy with
+  `%+v`, and `fmt` calls `String()` for `%v` and `%+v` alike, so `%v` of the two models now shows
+  field names; `GoString()` keeps the model's own type name. PHP's `__debugInfo()` returns the
+  container entries directly, so `var_dump` shows them without the protected-property wrapper.
+  TypeScript's method is attached by a helper emitted in each model file.
+- **Tests**, per decision 7, for every model in the list, with a negative control in every language: on a copy with the
+  redaction removed, the text-form tests fail and the JSON and log-capture tests pass. Suite
+  totals on this branch: .NET 98, Java 116, PHP 147, Python 252, TypeScript 148, Go 75
+  (the `tests/` package).
+- **Python union wrappers, found in review.** The transaction-lookup wrappers
+  (`GetTransactionById200Response`, `GetTransactionByMerchantTransactionId200Response`, from the
+  stock anyOf template) and the list-row wrapper (`ListTransactions200ResponseInner`, from the
+  oneOf fork) have their own `to_str()`, `pprint.pformat(self.model_dump())`, which dumps the
+  wrapped model under snake_case keys; before this fix it printed `credit_card_number`, `cvv`
+  and `replacement_card_number` verbatim (`repr()` and `str()` were already clean). Decision 4's
+  rule covers them: the change goes into the existing oneOf fork, and elsewhere it is a
+  post-generation step on the named files. So the oneOf fork's `to_str()` and a step on every
+  model whose `to_str()` still returns the unaliased dump (today the two lookup wrappers) pass
+  the dump through `_scrub_card_fields()`, which matches each listed name and its snake_case
+  form. Generation fails if an unredacted wrapper `to_str()` survives. Against the ADR-SDK-023
+  order this step is a fourth exception, beside .NET, Java and Go: a fork of the stock
+  `model_anyof.mustache` could make the change and would touch only the two wrappers, but this
+  decision forks no new model template.
+- **Go premise check, found in review.** The Go step reads the type of every `CARD_FIELDS`
+  field and fails generation unless it is `*string` or `NullableString` (printed as a pointer)
+  or one of the two plain strings it redacts, so a listed field that a later spec makes
+  required cannot start printing its value silently.
+- **Measured: pattern checks on responses (the "to watch" consequence).** A
+  `replacementCardNumber` outside `^[0-9]{13,25}$`:
+  - Python: `from_dict` and `from_json` raise pydantic's `ValidationError`, whose text includes
+    the value (`input_value=...`). The client turns it into `RapOutcomeUnknown` with a
+    values-free message, but chains the `ValidationError` as its cause, so a logged traceback
+    prints the value.
+  - PHP: deserialization throws `InvalidArgumentException` whose message quotes the pattern, not
+    the value; `charge()` turns it into an outcome-unknown error, also without the value.
+  - In both, an approved charge carrying such a number fails as outcome unknown instead of
+    returning. The platform's own pattern makes this unlikely; any change stays a separate
+    decision (OQ-21 in `../open-items.md`).

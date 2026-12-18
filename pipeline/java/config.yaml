@@ -57,6 +57,15 @@
 # the recognized-top-level-field coverage tiebreak so additive server evolution keeps
 # binding. Field names only, never values. Regression-pinned in
 # ModelSerializationTests. Raise upstream at the next ADR-SDK-023 revision.
+# pipeline/generate.sh text-form step (java, 2026-12-18, SC-1078, ADR-SDK-020 amendment of
+# 2026-12-10, decision 4): in the six model/*.java files that CARD_FIELDS names, it changes the
+# toString() line of each card field to print [scrubbed] when the value is present and
+# non-null (a String: non-null; a JsonNullable<String>: present and non-null, so
+# JsonNullable.undefined and JsonNullable[null] print as before). A step, not a fork of the
+# stock pojo.mustache (which emits every model), as the amendment's stated exception to the
+# ADR-SDK-023 order. It runs inside the pinned image and fails generation if a file, a field
+# declaration of either type or a toString() line is missing or not unique, if an unredacted
+# line survives, or if a file's line count moves. Re-check on any generator upgrade.
 generatorName: java
 library: native # JDK 11+ HttpClient + Jackson — leaner than the okhttp-gson default
 

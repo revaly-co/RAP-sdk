@@ -1,11 +1,11 @@
 {
-  "specVersion": "2.21.0",
-  "sourceCommit": "66e302b23f3ea0d740bcb10d4efd2e5c6ace566f",
+  "specVersion": "2.25.0",
+  "sourceCommit": "cb8b7d1c02600554b41277f4422e7430651cad88",
   "sourceRef": "refs/heads/main",
   "bundlerVersion": "@redocly/cli@2.38.0",
   "oasdiffVersion": "1.22.0",
-  "ciRunId": "45862195011",
-  "ciRunUrl": "https://github.com/revaly-co/Backbone/actions/runs/45862195011",
+  "ciRunId": "50313788560",
+  "ciRunUrl": "https://github.com/revaly-co/Backbone/actions/runs/50313788560",
   "gates": {
     "lint": "pass",
     "bundle": "pass",
@@ -13,6 +13,6 @@
     "contractSuite": "pass"
   },
   "checksums": {
-    "openapi.bundled.yaml": "sha256:c8e8c5a7efee972cca00598a5ca8ca8b420b64e6f85cbf5e9d0031eb6400849d"
+    "openapi.bundled.yaml": "sha256:65ec578454828f14103db334a6f6e3a74732688badec836689c1f4eb349994e1"
   }
 }

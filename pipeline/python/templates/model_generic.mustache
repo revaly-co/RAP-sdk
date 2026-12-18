@@ -1,11 +1,15 @@
 {{!
   RAP SDK fork of the embedded python/model_generic.mustache from openapi-generator
-  v7.23.0 (the digest pinned in pipeline/generator-pin.yaml). The ONLY change is the
-  isEnum field_validator block: the stock template raises ValueError on wire values
-  outside the spec enum, breaking success-path deserialization whenever the platform
-  adds a value. Spec enums are open vocabularies (ADR-SDK-007/010), so the override
-  passes unknown values through verbatim (ADR-SDK-023; docs/generator-bakeoff.md §A3).
-  Python has no enumUnknownDefaultCase flag — this fork is the required mitigation.
+  v7.23.0 (the digest pinned in pipeline/generator-pin.yaml). Two changes:
+  (1) the isEnum field_validator block: the stock template raises ValueError on wire
+  values outside the spec enum, breaking success-path deserialization whenever the
+  platform adds a value. Spec enums are open vocabularies (ADR-SDK-007/010), so the
+  override passes unknown values through verbatim (ADR-SDK-023; docs/generator-bakeoff.md
+  §A3). Python has no enumUnknownDefaultCase flag — this fork is the required mitigation.
+  (2) to_str() prints the dumped tree with the value of each card field replaced by
+  [scrubbed] at every depth (ADR-SDK-020 amendment of 2026-12-10, SC-1078): the
+  module-level _CARD_FIELDS and _scrub_card_fields() before the class. Its list must
+  equal CARD_FIELDS in pipeline/generate.sh, which checks it.
   Re-diff against the embedded original on every generator upgrade.
 }}
 from __future__ import annotations
@@ -34,6 +38,25 @@ if TYPE_CHECKING:
 
 {{/discriminator}}
 {{/hasChildren}}
+# The JSON names of the card fields whose value to_str() replaces by [scrubbed]
+# (ADR-SDK-020 amendment of 2026-12-10, decision 3; CARD_FIELDS in pipeline/generate.sh).
+# repr() and str() leave them out through repr=False (the SC-1078 post-generation step).
+_CARD_FIELDS = frozenset(['number', 'cardVerificationCode', 'verificationValue', 'fullPan', 'creditCardNumber', 'replacementCardNumber', 'cvv'])
+
+
+def _scrub_card_fields(value: object) -> object:
+    """Copies a dumped model tree with the value of each card field that holds one
+    replaced by [scrubbed], at every depth."""
+    if isinstance(value, dict):
+        return {
+            key: "[scrubbed]" if key in _CARD_FIELDS and item is not None else _scrub_card_fields(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_scrub_card_fields(item) for item in value]
+    return value
+
+
 class {{classname}}({{#parent}}{{{.}}}{{/parent}}{{^parent}}BaseModel{{/parent}}):
     """
     {{#description}}{{{description}}}{{/description}}{{^description}}{{{classname}}}{{/description}}
@@ -114,8 +137,9 @@ class {{classname}}({{#parent}}{{{.}}}{{/parent}}{{^parent}}BaseModel{{/parent}}
 {{/discriminator}}
 {{/hasChildren}}
     def to_str(self) -> str:
-        """Returns the string representation of the model using alias"""
-        return pprint.pformat(self.model_dump(by_alias=True))
+        """Returns the string representation of the model using alias, with the value of
+        each card field replaced by [scrubbed] (ADR-SDK-020 amendment of 2026-12-10)"""
+        return pprint.pformat(_scrub_card_fields(self.model_dump(by_alias=True)))
 
     def to_json(self) -> str:
         """Returns the JSON representation of the model using alias"""

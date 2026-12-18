@@ -68,6 +68,38 @@ export function instanceOf{{classname}}(value: object): value is {{classname}} {
     {{/hasRequired}}
 }
 
+{{#hasVars}}
+/**
+ * The JSON names of the card fields whose value util.inspect and console.log print as
+ * [scrubbed] (ADR-SDK-020 amendment of 2026-12-10, decision 3; CARD_FIELDS in
+ * pipeline/generate.sh). Matched by name at run time, in every model.
+ */
+const CARD_FIELDS: ReadonlyArray<string> = ['number', 'cardVerificationCode', 'verificationValue', 'fullPan', 'creditCardNumber', 'replacementCardNumber', 'cvv'];
+
+/**
+ * Gives an object this SDK built from a response a non-enumerable util.inspect method
+ * that prints a copy with the value of each card field replaced by [scrubbed]
+ * (ADR-SDK-020 amendment of 2026-12-10). console.log and util.inspect call it at every
+ * depth. JSON.stringify, Object.keys, spread and deep-equality checks ignore a
+ * non-enumerable symbol-keyed property, so the object's shape and JSON do not change.
+ */
+function withCardFieldsScrubbedOnInspect<T extends object>(value: T): T {
+    Object.defineProperty(value, Symbol.for('nodejs.util.inspect.custom'), {
+        value: function (this: Record<string, unknown>): Record<string, unknown> {
+            const copy: Record<string, unknown> = { ...this };
+            for (const key of CARD_FIELDS) {
+                if (copy[key] != null) {
+                    copy[key] = '[scrubbed]';
+                }
+            }
+            return copy;
+        },
+        enumerable: false,
+    });
+    return value;
+}
+
+{{/hasVars}}
 export function {{classname}}FromJSON(json: any): {{classname}} {
     return {{classname}}FromJSONTyped(json, false);
 }
@@ -92,7 +124,7 @@ export function {{classname}}FromJSONTyped(json: any, ignoreDiscriminator: boole
 
     }
 {{/discriminator}}
-    return {
+    return withCardFieldsScrubbedOnInspect<{{classname}}>({
         {{#parent}}...{{{.}}}FromJSONTyped(json, true),{{/parent}}
         {{#additionalPropertiesType}}
             ...json,
@@ -145,7 +177,7 @@ export function {{classname}}FromJSONTyped(json: any, ignoreDiscriminator: boole
         {{/isArray}}
         {{/isPrimitiveType}}
         {{/vars}}
-    };
+    });
     {{/hasVars}}
     {{^hasVars}}
     return json;

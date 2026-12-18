@@ -4,7 +4,7 @@
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**TransactionRiskScore** | Pointer to **string** | Transaction-level risk score assigned by the producer. String to accommodate decimal scores. | [optional] 
+**TransactionRiskScore** | Pointer to **string** | The fraud prevention platform&#39;s evaluation of the transaction, in the platform&#39;s own scheme: a score or a short word such as Approve or Not Evaluated, sent as the platform returned it. | [optional] 
 **IsTrustedMidPartner** | Pointer to **bool** | True if the producer is operating in Trusted MID capacity for this transaction. | [optional] 
 **CustomerRiskScore** | Pointer to **string** | Customer-level risk score. | [optional] 
 **DeviceRiskScore** | Pointer to **string** | Device-level risk score. | [optional] 

@@ -5,13 +5,24 @@ declare(strict_types=1);
 namespace Revaly\Sdk\Tests;
 
 use PHPUnit\Framework\TestCase;
+use Revaly\Sdk\Core\Model\CreditCard;
 use Revaly\Sdk\Core\Model\ErrorResponse;
 use Revaly\Sdk\Core\Model\GetTransactionById200Response;
 use Revaly\Sdk\Core\Model\GetTransactionByMerchantTransactionId200Response;
 use Revaly\Sdk\Core\Model\ListTransactions200ResponseInner;
+use Revaly\Sdk\Core\Model\PaymentMethod;
+use Revaly\Sdk\Core\Model\PaymentMethodRecacheRequest;
+use Revaly\Sdk\Core\Model\PaymentMethodRecacheRequestPaymentMethod;
+use Revaly\Sdk\Core\Model\PaymentMethodRecacheRequestPaymentMethodCreditCard;
+use Revaly\Sdk\Core\Model\PaymentMethodResponse;
+use Revaly\Sdk\Core\Model\PaymentMethodWriteResponse;
+use Revaly\Sdk\Core\Model\PaymentRequest;
+use Revaly\Sdk\Core\Model\RtnData;
+use Revaly\Sdk\Core\Model\RtnDataAdditionalTransactionData;
 use Revaly\Sdk\Core\Model\StoredCredentialReasonType;
 use Revaly\Sdk\Core\Model\TransactionListPaymentMethod;
 use Revaly\Sdk\Core\Model\TransactionListPaymentMethodItemTransaction;
+use Revaly\Sdk\Core\Model\TransactionResponse;
 use Revaly\Sdk\Core\ObjectSerializer;
 use Revaly\Sdk\Errors\FailureClassifier;
 use Revaly\Sdk\Testing\RapMockTransport;
@@ -204,6 +215,299 @@ final class ModelSerializationTest extends TestCase
             'recurring',
             ObjectSerializer::deserialize('recurring', StoredCredentialReasonType::class),
         );
+    }
+
+    // ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 7: a model's text forms (the
+    // string cast, var_dump and print_r) print [scrubbed] for each card field that holds a
+    // value, at every depth; an absent or null field prints as before; the JSON forms keep
+    // every value. Synthetic values only.
+
+    private const REPLACEMENT_CARD_NUMBER = '1078107910781079';
+    private const MASKED_CARD_NUMBER = '****-****-****-4242';
+    private const MASKED_CVV = '***';
+    private const CARD_NUMBER = '4242424242424242';
+    private const CVV = '737';
+    private const RECACHE_CVV = '7373';
+    private const FULL_PAN = '5555555555554444';
+
+    private static function cardResponse(): PaymentMethodResponse
+    {
+        $method = new PaymentMethodResponse();
+        $method->setPaymentMethodId('pm-synthetic-1');
+        $method->setCreditCardNumber(self::MASKED_CARD_NUMBER);
+        $method->setCvv(self::MASKED_CVV);
+        $method->setReplacementCardNumber(self::REPLACEMENT_CARD_NUMBER);
+        $method->setLastFourDigits('4242');
+        $method->setCardReplaced(true);
+
+        return $method;
+    }
+
+    private static function transactionWith(PaymentMethodResponse $method): TransactionResponse
+    {
+        $transaction = new TransactionResponse();
+        $transaction->setTransactionId(SyntheticData::DEFAULT_TRANSACTION_ID);
+        $transaction->setPaymentMethod($method);
+
+        return $transaction;
+    }
+
+    private static function cardChargeRequest(): PaymentRequest
+    {
+        $card = new CreditCard();
+        $card->setNumber(self::CARD_NUMBER);
+        $card->setCardVerificationCode(self::CVV);
+        $card->setExpiryMonth('12');
+        $card->setExpiryYear('2030');
+        $method = new PaymentMethod();
+        $method->setCreditCard($card);
+        $transactionData = new RtnDataAdditionalTransactionData();
+        $transactionData->setFullPan(self::FULL_PAN);
+        $rtnData = new RtnData();
+        $rtnData->setAdditionalTransactionData($transactionData);
+        $request = TestClients::chargeRequest();
+        $request->setPaymentMethod($method);
+        $request->setRtnData($rtnData);
+
+        return $request;
+    }
+
+    private static function recacheRequest(): PaymentMethodRecacheRequest
+    {
+        $card = new PaymentMethodRecacheRequestPaymentMethodCreditCard();
+        $card->setVerificationValue(self::RECACHE_CVV);
+        $method = new PaymentMethodRecacheRequestPaymentMethod();
+        $method->setCreditCard($card);
+        $request = new PaymentMethodRecacheRequest();
+        $request->setPaymentMethod($method);
+
+        return $request;
+    }
+
+    /** @return array{string: string, var_dump: string, print_r: string} */
+    private static function textForms(object $model): array
+    {
+        ob_start();
+        var_dump($model);
+        // Drop the object handles (#123), which are run-dependent numbers a value check
+        // could match by chance.
+        $dump = (string) preg_replace('/\)#\d+ \(/', ') (', (string) ob_get_clean());
+
+        return ['string' => (string) $model, 'var_dump' => $dump, 'print_r' => print_r($model, true)];
+    }
+
+    /**
+     * @param list<string> $values
+     */
+    private static function assertTextFormsScrubbed(object $model, array $values, int $scrubbedCount): void
+    {
+        foreach (self::textForms($model) as $form => $text) {
+            foreach ($values as $value) {
+                self::assertStringNotContainsString($value, $text, "$form printed a card field value");
+            }
+            self::assertSame(
+                $scrubbedCount,
+                substr_count($text, '[scrubbed]'),
+                "$form printed [scrubbed] an unexpected number of times:\n$text",
+            );
+        }
+    }
+
+    public function testPaymentMethodResponseTextFormsScrubTheCardFields(): void
+    {
+        $method = self::cardResponse();
+
+        self::assertTextFormsScrubbed(
+            $method,
+            [self::REPLACEMENT_CARD_NUMBER, self::MASKED_CARD_NUMBER, self::MASKED_CVV],
+            3,
+        );
+        // The fields beside them still print.
+        self::assertStringContainsString('pm-synthetic-1', (string) $method);
+        self::assertStringContainsString('"lastFourDigits": "4242"', (string) $method);
+        self::assertStringContainsString('"replacementCardNumber": "[scrubbed]"', (string) $method);
+        self::assertStringContainsString('["replacement_card_number"]=>' . "\n  string(10) \"[scrubbed]\"", self::textForms($method)['var_dump']);
+    }
+
+    public function testNestedPaymentMethodResponseTextFormsScrubTheCardFields(): void
+    {
+        $transaction = self::transactionWith(self::cardResponse());
+
+        self::assertTextFormsScrubbed(
+            $transaction,
+            [self::REPLACEMENT_CARD_NUMBER, self::MASKED_CARD_NUMBER, self::MASKED_CVV],
+            3,
+        );
+        self::assertStringContainsString(SyntheticData::DEFAULT_TRANSACTION_ID, (string) $transaction);
+    }
+
+    public function testChargeRequestTextFormsScrubTheCardNumberCvvAndFullPan(): void
+    {
+        $request = self::cardChargeRequest();
+
+        self::assertTextFormsScrubbed($request, [self::CARD_NUMBER, self::CVV, self::FULL_PAN], 3);
+        self::assertStringContainsString('"expiryYear": "2030"', (string) $request);
+        self::assertStringContainsString(SyntheticData::DEFAULT_MERCHANT_TRANSACTION_ID, (string) $request);
+
+        // The card on its own too.
+        $card = $request->getPaymentMethod()->getCreditCard();
+        self::assertTextFormsScrubbed($card, [self::CARD_NUMBER, self::CVV], 2);
+    }
+
+    public function testRecacheRequestTextFormsScrubTheVerificationValue(): void
+    {
+        $request = self::recacheRequest();
+
+        self::assertTextFormsScrubbed($request, [self::RECACHE_CVV], 1);
+        self::assertTextFormsScrubbed($request->getPaymentMethod()->getCreditCard(), [self::RECACHE_CVV], 1);
+    }
+
+    public function testAbsentOrNullCardFieldsPrintAsBefore(): void
+    {
+        // replacementCardNumber absent, creditCardNumber and cvv explicitly null (nullable).
+        $method = new PaymentMethodResponse();
+        $method->setPaymentMethodId('pm-synthetic-1');
+        $method->setCreditCardNumber(null);
+        $method->setCvv(null);
+
+        foreach (self::textForms($method) as $form => $text) {
+            self::assertStringNotContainsString('[scrubbed]', $text, "$form scrubbed an absent or null field");
+        }
+        $string = (string) $method;
+        self::assertStringContainsString('"creditCardNumber": null', $string);
+        self::assertStringContainsString('"cvv": null', $string);
+        self::assertStringNotContainsString('replacementCardNumber', $string);
+        $dump = self::textForms($method)['var_dump'];
+        self::assertStringContainsString('["replacement_card_number"]=>' . "\n  NULL", $dump);
+        self::assertStringContainsString('["credit_card_number"]=>' . "\n  NULL", $dump);
+    }
+
+    private const WRITE_MASKED_CARD_NUMBER = '****-****-****-1881';
+    private const LIST_MASKED_CARD_NUMBER = '****-****-****-5100';
+
+    public function testPaymentMethodWriteResponseTextFormsScrubTheCardFields(): void
+    {
+        $method = new PaymentMethodWriteResponse();
+        $method->setPaymentMethodId('pm-synthetic-write');
+        $method->setCreditCardNumber(self::WRITE_MASKED_CARD_NUMBER);
+        $method->setCvv(self::MASKED_CVV);
+
+        self::assertTextFormsScrubbed($method, [self::WRITE_MASKED_CARD_NUMBER, self::MASKED_CVV], 2);
+        self::assertStringContainsString('pm-synthetic-write', (string) $method);
+        self::assertStringContainsString('"creditCardNumber": "[scrubbed]"', (string) $method);
+        self::assertStringContainsString('"cvv": "[scrubbed]"', (string) $method);
+    }
+
+    public function testPaymentMethodWriteResponseAbsentOrNullCardFieldsPrintAsBefore(): void
+    {
+        // creditCardNumber explicitly null (nullable), cvv absent.
+        $method = new PaymentMethodWriteResponse();
+        $method->setPaymentMethodId('pm-synthetic-write');
+        $method->setCreditCardNumber(null);
+
+        foreach (self::textForms($method) as $form => $text) {
+            self::assertStringNotContainsString('[scrubbed]', $text, "$form scrubbed an absent or null field");
+        }
+        $string = (string) $method;
+        self::assertStringContainsString('"creditCardNumber": null', $string);
+        self::assertStringNotContainsString('"cvv"', $string);
+        $dump = self::textForms($method)['var_dump'];
+        self::assertStringContainsString('["credit_card_number"]=>' . "\n  NULL", $dump);
+        self::assertStringContainsString('["cvv"]=>' . "\n  NULL", $dump);
+    }
+
+    private static function listPaymentMethod(): TransactionListPaymentMethod
+    {
+        $method = new TransactionListPaymentMethod();
+        $method->setPaymentMethodId('pm-synthetic-list');
+        $method->setCreditCardNumber(self::LIST_MASKED_CARD_NUMBER);
+        $method->setLastFourDigits('5100');
+
+        return $method;
+    }
+
+    public function testTransactionListPaymentMethodTextFormsScrubTheCardNumber(): void
+    {
+        $method = self::listPaymentMethod();
+
+        self::assertTextFormsScrubbed($method, [self::LIST_MASKED_CARD_NUMBER], 1);
+        self::assertStringContainsString('"creditCardNumber": "[scrubbed]"', (string) $method);
+        self::assertStringContainsString('"lastFourDigits": "5100"', (string) $method);
+    }
+
+    public function testNestedTransactionListPaymentMethodTextFormsScrubTheCardNumber(): void
+    {
+        // The list row's parents: ListTransactions200ResponseInner -> transaction
+        // (TransactionListPaymentMethodItemTransaction) -> paymentMethod.
+        $transaction = new TransactionListPaymentMethodItemTransaction();
+        $transaction->setTransactionId('t-synthetic-list');
+        $transaction->setPaymentMethod(self::listPaymentMethod());
+        $row = new ListTransactions200ResponseInner();
+        $row->setTransaction($transaction);
+
+        self::assertTextFormsScrubbed($transaction, [self::LIST_MASKED_CARD_NUMBER], 1);
+        self::assertTextFormsScrubbed($row, [self::LIST_MASKED_CARD_NUMBER], 1);
+        self::assertStringContainsString('t-synthetic-list', (string) $row);
+        self::assertStringContainsString('pm-synthetic-list', (string) $row);
+
+        // The JSON form keeps the value and reads back.
+        $json = json_encode($row, JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('"creditCardNumber":"' . self::LIST_MASKED_CARD_NUMBER . '"', $json);
+        $read = ObjectSerializer::deserialize(json_decode($json), ListTransactions200ResponseInner::class);
+        self::assertSame(
+            self::LIST_MASKED_CARD_NUMBER,
+            $read->getTransaction()->getPaymentMethod()->getCreditCardNumber(),
+        );
+    }
+
+    public function testTransactionListPaymentMethodAbsentCardNumberPrintsAsBefore(): void
+    {
+        // creditCardNumber is not nullable here (the setter refuses null), so only absent.
+        $method = new TransactionListPaymentMethod();
+        $method->setPaymentMethodId('pm-synthetic-list');
+
+        foreach (self::textForms($method) as $form => $text) {
+            self::assertStringNotContainsString('[scrubbed]', $text, "$form scrubbed an absent field");
+        }
+        self::assertStringNotContainsString('creditCardNumber', (string) $method);
+        self::assertStringContainsString(
+            '["credit_card_number"]=>' . "\n  NULL",
+            self::textForms($method)['var_dump'],
+        );
+    }
+
+    public function testJsonFormsKeepEveryCardValueAndRoundTrip(): void
+    {
+        $transaction = self::transactionWith(self::cardResponse());
+
+        foreach ([json_encode($transaction, JSON_THROW_ON_ERROR), $transaction->toHeaderValue()] as $json) {
+            self::assertStringContainsString('"replacementCardNumber":"' . self::REPLACEMENT_CARD_NUMBER . '"', $json);
+            self::assertStringContainsString('"creditCardNumber":"' . self::MASKED_CARD_NUMBER . '"', $json);
+            self::assertStringContainsString('"cvv":"' . self::MASKED_CVV . '"', $json);
+            self::assertStringNotContainsString('[scrubbed]', $json);
+        }
+
+        $read = ObjectSerializer::deserialize(
+            json_decode(json_encode($transaction, JSON_THROW_ON_ERROR)),
+            TransactionResponse::class,
+        );
+        self::assertInstanceOf(TransactionResponse::class, $read);
+        self::assertSame(self::REPLACEMENT_CARD_NUMBER, $read->getPaymentMethod()->getReplacementCardNumber());
+        self::assertSame(self::MASKED_CARD_NUMBER, $read->getPaymentMethod()->getCreditCardNumber());
+        self::assertSame(self::MASKED_CVV, $read->getPaymentMethod()->getCvv());
+
+        $request = self::cardChargeRequest();
+        $json = json_encode($request, JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('"number":"' . self::CARD_NUMBER . '"', $json);
+        self::assertStringContainsString('"cardVerificationCode":"' . self::CVV . '"', $json);
+        self::assertStringContainsString('"fullPan":"' . self::FULL_PAN . '"', $json);
+        $readRequest = ObjectSerializer::deserialize(json_decode($json), PaymentRequest::class);
+        self::assertSame(self::CARD_NUMBER, $readRequest->getPaymentMethod()->getCreditCard()->getNumber());
+        self::assertSame(self::CVV, $readRequest->getPaymentMethod()->getCreditCard()->getCardVerificationCode());
+        self::assertSame(self::FULL_PAN, $readRequest->getRtnData()->getAdditionalTransactionData()->getFullPan());
+
+        $recache = json_encode(self::recacheRequest(), JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('"verificationValue":"' . self::RECACHE_CVV . '"', $recache);
     }
 
     private static function assertListFlatRow(mixed $row): void

@@ -27,6 +27,13 @@
 # required properties and zero-property models are unchanged). Pinned by
 # languages/typescript/tests/model-serialization.test.ts. Upstream report due at the next
 # ADR-SDK-023 revision, alongside the dotnet enum and java oneOf forks.
+# The same fork, edited 2026-12-18 (SC-1078, ADR-SDK-020 amendment of 2026-12-10):
+# <Model>FromJSONTyped passes the object it returns through withCardFieldsScrubbedOnInspect(),
+# which gives it a non-enumerable Symbol.for('nodejs.util.inspect.custom') method that prints a
+# copy with the value of each card field replaced by [scrubbed]; util.inspect and console.log
+# call it at every depth, and JSON.stringify, Object.keys, spread and deep equality ignore it.
+# Response models only: request objects are the caller's own literals (decision 5).
+# generate.sh fails generation if the fork's card-field list differs from CARD_FIELDS.
 #
 # templates/models.mustache (forked) + modelAnyOf.mustache + modelAnyOfInterfaces.mustache
 # (fork-owned, no stock counterpart) — 2026-08-27 (SC-478 spec v2.4.0 re-pin; SC-408 B4

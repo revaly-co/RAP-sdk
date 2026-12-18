@@ -534,16 +534,66 @@ class {{classname}} {{#parentSchema}}extends {{{parent}}}{{/parentSchema}}{{^par
     }
 
     /**
-     * Gets the string presentation of the object
+     * Gets the string presentation of the object, with the value of each card field
+     * replaced by [scrubbed] at every depth (ADR-SDK-020 amendment of 2026-12-10).
+     * jsonSerialize() and toHeaderValue() keep every value.
      *
      * @return string
      */
     public function __toString()
     {
         return json_encode(
-            ObjectSerializer::sanitizeForSerialization($this),
+            self::scrubCardFields(ObjectSerializer::sanitizeForSerialization($this)),
             JSON_PRETTY_PRINT
         );
+    }
+
+    /**
+     * What var_dump() and print_r() show: the container, with the value of each card
+     * field replaced by [scrubbed] (ADR-SDK-020 amendment of 2026-12-10). Each nested
+     * model is shown through its own __debugInfo(). var_export() and serialize() do not
+     * call this method.
+     *
+     * @return array
+     */
+    public function __debugInfo()
+    {
+        $info = [];
+        $names = static::attributeMap();
+        foreach ($this->container as $key => $value) {
+            $name = $names[$key] ?? $key;
+            $info[$key] = (in_array($name, self::CARD_FIELDS, true) && $value !== null) ? '[scrubbed]' : $value;
+        }
+        return $info;
+    }
+
+    /**
+     * The JSON names of the card fields whose value the text forms replace by [scrubbed]
+     * (ADR-SDK-020 amendment of 2026-12-10, decision 3; CARD_FIELDS in
+     * pipeline/generate.sh). Matched by name at run time, in every model.
+     */
+    private const CARD_FIELDS = ['number', 'cardVerificationCode', 'verificationValue', 'fullPan', 'creditCardNumber', 'replacementCardNumber', 'cvv'];
+
+    /**
+     * Copies a sanitized object tree with the value of each card field that holds one
+     * replaced by [scrubbed], at every depth.
+     *
+     * @param mixed $value a value from ObjectSerializer::sanitizeForSerialization()
+     *
+     * @return mixed
+     */
+    private static function scrubCardFields($value)
+    {
+        if (is_object($value) || is_array($value)) {
+            $copy = [];
+            foreach ($value as $key => $item) {
+                $copy[$key] = (is_string($key) && in_array($key, self::CARD_FIELDS, true) && $item !== null)
+                    ? '[scrubbed]'
+                    : self::scrubCardFields($item);
+            }
+            return is_object($value) ? (object) $copy : $copy;
+        }
+        return $value;
     }
 
     /**

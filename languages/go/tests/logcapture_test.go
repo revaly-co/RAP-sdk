@@ -145,6 +145,59 @@ func TestValuesFreeLoggingAndScrubbedTraces(t *testing.T) {
 	}
 }
 
+// ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 7: a charge response that
+// carries a full replacement card number reaches the wire-trace hook (the only place
+// the Go runtime writes payloads) as [scrubbed], never as the value, and the debug log
+// never carries it. The caller still reads the value from the typed response.
+func TestWireTraceScrubsReplacementCardNumber(t *testing.T) {
+	const replacement = "1078107910781079"
+	var lines []string
+	var events []revaly.WireTraceEvent
+	var eventsMu sync.Mutex
+
+	client, mock := newMockClient(t, func(cfg *revaly.Config) {
+		cfg.Logger = slog.New(&capturingHandler{lines: &lines})
+		cfg.WireTrace = func(event revaly.WireTraceEvent) {
+			eventsMu.Lock()
+			events = append(events, event)
+			eventsMu.Unlock()
+		}
+	})
+	mock.Charge().ReturnsStatus(200, `{"transactionId":"mock-tx-0001","merchantTransactionId":"mock-mtx-log-2",`+
+		`"transactionType":"Charge","transactionStatus":1,"amount":1099,"currency":"USD",`+
+		`"gatewayType":"MockGateway","responseCode":"00","paymentMethod":{"cardReplaced":true,`+
+		`"replacementCardNumber":"`+replacement+`","expiryMonth":"12","expiryYear":"2031"}}`)
+
+	response, err := client.Charge(context.Background(), cardChargeRequest())
+	if err != nil {
+		t.Fatalf("charge: %v", err)
+	}
+	paymentMethod := response.GetPaymentMethod()
+	if got := paymentMethod.GetReplacementCardNumber(); got != replacement {
+		t.Fatalf("typed response ReplacementCardNumber = %q, want the value the platform returned", got)
+	}
+
+	eventsMu.Lock()
+	defer eventsMu.Unlock()
+	var responseBodies strings.Builder
+	for _, event := range events {
+		responseBodies.WriteString(event.ScrubbedResponseBody)
+	}
+	traced := responseBodies.String()
+	if traced == "" {
+		t.Fatal("expected a scrubbed response body in the wire trace")
+	}
+	if strings.Contains(traced, replacement) {
+		t.Fatalf("wire trace carries the replacement card number:\n%s", traced)
+	}
+	if !strings.Contains(traced, `"replacementCardNumber":"`+runtime.Scrubbed+`"`) {
+		t.Fatalf("wire trace does not print replacementCardNumber as %s:\n%s", runtime.Scrubbed, traced)
+	}
+	if joined := strings.Join(lines, "\n"); strings.Contains(joined, replacement) {
+		t.Fatalf("logs carry the replacement card number:\n%s", joined)
+	}
+}
+
 // A panicking trace hook must never affect payment control flow.
 func TestWireTraceHookPanicsAreSwallowed(t *testing.T) {
 	client, mock := newMockClient(t, func(cfg *revaly.Config) {
