@@ -48,7 +48,9 @@
 #     pinned image and fails generation if a file or field is missing, if a listed field
 #     lacks repr=False afterwards, if any other field gains it, or if a file's line count
 #     moves. Re-check on any generator upgrade.
-#     Second part, the wrapper step: every models/*.py whose to_str() still returns the
+#     Second part, the wrapper step (an exception to the ADR-SDK-023 order under the
+#     amendment's no-new-fork rule; a model_anyof.mustache fork was the alternative): every
+#     models/*.py whose to_str() still returns the
 #     unaliased pprint.pformat(self.model_dump()) (the stock anyOf template's lookup
 #     wrappers) gets that line changed to pass the dump through _scrub_card_fields(), and
 #     the helper with its card-field list (JSON and snake_case names) appended. Fails if no

@@ -311,7 +311,10 @@ Implemented in one pull request with the re-pin (SC-1078), as decision 6 require
   post-generation step on the named files. So the oneOf fork's `to_str()` and a step on every
   model whose `to_str()` still returns the unaliased dump (today the two lookup wrappers) pass
   the dump through `_scrub_card_fields()`, which matches each listed name and its snake_case
-  form. Generation fails if an unredacted wrapper `to_str()` survives.
+  form. Generation fails if an unredacted wrapper `to_str()` survives. Against the ADR-SDK-023
+  order this step is a fourth exception, beside .NET, Java and Go: a fork of the stock
+  `model_anyof.mustache` could make the change and would touch only the two wrappers, but this
+  decision forks no new model template.
 - **Go premise check, found in review.** The Go step reads the type of every `CARD_FIELDS`
   field and fails generation unless it is `*string` or `NullableString` (printed as a pointer)
   or one of the two plain strings it redacts, so a listed field that a later spec makes

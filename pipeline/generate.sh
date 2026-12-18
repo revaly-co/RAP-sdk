@@ -437,7 +437,10 @@ PERL
     # prints its own to_str(), pprint.pformat(self.model_dump()), which dumps the wrapped
     # model under python field names. The oneOf fork (model_oneof.mustache) prints it
     # through its own _scrub_card_fields(); the transaction-lookup wrappers come from the
-    # stock anyOf template, which no fork covers, so this step edits them: every
+    # stock anyOf template. A fork of model_anyof.mustache could make this change and would
+    # touch only those files, but decision 4 forks no new model template ("elsewhere it is a
+    # post-generation step"), so this step is an exception to the ADR-SDK-023 order, recorded
+    # in its step table. It edits them: every
     # models/*.py whose to_str() still returns the unaliased dump gets that line changed to
     # pass the dump through _scrub_card_fields(), and a module-level _CARD_FIELDS list
     # (CARD_FIELDS), _CARD_FIELD_KEYS (each name and its snake_case form) and

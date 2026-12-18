@@ -10,9 +10,11 @@ file, pipeline script or SDK behaviour changes.
 **Exception:** the ADR-SDK-020 amendment of 2026-12-10 (SC-1078, OQ-20; accepted 2026-12-12 by
 the merge of PR #136) uses post-generation steps for the .NET, Java and Go model text forms where
 a template override would need a new model template fork that changes every model (its decision
-4). It is an exception to the order in decision 1 of the amendment below, for those three steps
-only; implemented 2026-12-18 (rows added to the step table below, with a Python wrapper step
-that follows the order).
+4), and for the `to_str()` of the two Python transaction-lookup wrappers, which come from the
+stock anyOf template: a fork of `model_anyof.mustache` would touch only those two files, but
+decision 4 forks no new model template. It is an exception to the order in decision 1 of the
+amendment below, for those four steps only; implemented 2026-12-18 (rows added to the step table
+below).
 **Source:** RFC-046 §11 OQ-1 (build gate confirmed at the approval walk); evidence:
 [`../generator-bakeoff.md`](../generator-bakeoff.md) (2026-07-14 — hands-on generation of all
 six cores + July-2026 market research verified against primary sources)
@@ -140,7 +142,7 @@ image. Three steps existed when this amendment was accepted; the five SC-1078 ro
 | .NET text-form step (the SC-1078 `dotnet` block) | 2026-12-18, SC-1078 | the six `Model/*.cs` files that `CARD_FIELDS` in `generate.sh` names | changes the `ToString()` line of each card field to print `[scrubbed]` for a non-null value | ADR-SDK-020 amendment of 2026-12-10, decision 4; an exception to the order in decision 1 below |
 | Java text-form step (the SC-1078 `java` block) | 2026-12-18, SC-1078 | the six `model/*.java` files that `CARD_FIELDS` names | changes the `toString()` line of each card field to print `[scrubbed]` when a value is present and non-null | ADR-SDK-020 amendment of 2026-12-10, decision 4; an exception to the order in decision 1 below |
 | Python `repr` step (the SC-1078 `python` block) | 2026-12-18, SC-1078 | the six `models/*.py` files that `CARD_FIELDS` names | adds `repr=False` to each card field's `Field(...)`, so `repr()` and `str()` leave the field out | ADR-SDK-020 amendment of 2026-12-10, decision 4 (the SC-886 reason: a template cannot reach one field's declaration) |
-| Python wrapper step (the SC-1078 `python` block, second part) | 2026-12-18, SC-1078 | every `models/*.py` whose `to_str()` returns the unaliased dump: the two transaction-lookup wrappers from the stock anyOf template | changes that `to_str()` line to pass the dump through `_scrub_card_fields()` and appends that helper and its card-field list | ADR-SDK-020 amendment of 2026-12-10, decision 4 (no fork covers the stock anyOf template; the oneOf wrapper is covered in its existing fork) |
+| Python wrapper step (the SC-1078 `python` block, second part) | 2026-12-18, SC-1078 | every `models/*.py` whose `to_str()` returns the unaliased dump: the two transaction-lookup wrappers from the stock anyOf template | changes that `to_str()` line to pass the dump through `_scrub_card_fields()` and appends that helper and its card-field list | ADR-SDK-020 amendment of 2026-12-10, decision 4 ("elsewhere it is a post-generation step"; "no new model template is forked"); an exception to the order in decision 1 below, resting on that rule rather than on cost: a fork of the stock `model_anyof.mustache` could make the change and would touch only the wrappers. The oneOf wrapper is covered in its existing fork |
 | Go text-form step (the SC-1078 `go` block) | 2026-12-18, SC-1078 | `model_credit_card.go`, `model_payment_method_recache_request_payment_method_credit_card.go` | appends `String()` and `GoString()`, which print the plain-string card field as `[scrubbed]` when it is not empty; fails generation if any other `CARD_FIELDS` field is not a `*string` or `NullableString` | ADR-SDK-020 amendment of 2026-12-10, decision 4; an exception to the order in decision 1 below |
 
 Two reasons for using a step are on record: the Python generator hands the model template each
