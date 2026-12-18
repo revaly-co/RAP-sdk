@@ -8,11 +8,21 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import co.revaly.sdk.core.ApiClient;
+import co.revaly.sdk.core.model.CreditCard;
 import co.revaly.sdk.core.model.GetTransactionByMerchantTransactionId200Response;
 import co.revaly.sdk.core.model.ListTransactions200ResponseInner;
+import co.revaly.sdk.core.model.PaymentMethod;
+import co.revaly.sdk.core.model.PaymentMethodRecacheRequest;
+import co.revaly.sdk.core.model.PaymentMethodRecacheRequestPaymentMethod;
+import co.revaly.sdk.core.model.PaymentMethodRecacheRequestPaymentMethodCreditCard;
+import co.revaly.sdk.core.model.PaymentMethodResponse;
+import co.revaly.sdk.core.model.PaymentMethodWriteResponse;
 import co.revaly.sdk.core.model.PaymentRequest;
 import co.revaly.sdk.core.model.PendingTransactionResponse;
+import co.revaly.sdk.core.model.RtnData;
+import co.revaly.sdk.core.model.RtnDataAdditionalTransactionData;
 import co.revaly.sdk.core.model.TransactionListItem;
+import co.revaly.sdk.core.model.TransactionListPaymentMethod;
 import co.revaly.sdk.core.model.TransactionListPaymentMethodItem;
 import co.revaly.sdk.core.model.TransactionResponse;
 import co.revaly.sdk.testing.SyntheticData;
@@ -271,5 +281,248 @@ class ModelSerializationTests {
         assertNotNull(pending.getState());
         assertEquals(
                 PendingTransactionResponse.StateEnum.UNKNOWN_DEFAULT_OPEN_API, pending.getState());
+    }
+
+    // ---- ADR-SDK-020 amendment of 2026-12-10 (SC-1078): model text forms redact card fields.
+    // toString() prints [scrubbed] for a card field that holds a value; an absent or null field
+    // prints as before; values, getters and the JSON form are unchanged. Synthetic values only.
+
+    private static final String REPLACEMENT_CARD_NUMBER = "1078107910781079";
+    private static final String CARD_NUMBER = "4242424242424242";
+    private static final String CVV = "737";
+    private static final String MASKED_CARD_NUMBER = "424242******4242";
+    private static final String MASKED_CVV = "***";
+
+    private static PaymentMethodResponse responseCardFieldsSet() {
+        return new PaymentMethodResponse()
+                .replacementCardNumber(REPLACEMENT_CARD_NUMBER)
+                .creditCardNumber(MASKED_CARD_NUMBER)
+                .cvv(MASKED_CVV)
+                .cardReplaced(true)
+                .lastFourDigits("4242");
+    }
+
+    private static PaymentRequest requestWithCard() {
+        return TestClient.paymentRequest()
+                .paymentMethod(
+                        new PaymentMethod()
+                                .creditCard(
+                                        new CreditCard()
+                                                .number(CARD_NUMBER)
+                                                .cardVerificationCode(CVV)
+                                                .expiryMonth("12")
+                                                .expiryYear("2030")))
+                .rtnData(
+                        new RtnData()
+                                .additionalTransactionData(
+                                        new RtnDataAdditionalTransactionData()
+                                                .fullPan(CARD_NUMBER)));
+    }
+
+    private static PaymentMethodRecacheRequest recacheRequest() {
+        return new PaymentMethodRecacheRequest()
+                .paymentMethod(
+                        new PaymentMethodRecacheRequestPaymentMethod()
+                                .creditCard(
+                                        new PaymentMethodRecacheRequestPaymentMethodCreditCard()
+                                                .verificationValue(CVV)));
+    }
+
+    private static void assertResponseCardFieldsScrubbed(String text) {
+        assertFalse(text.contains(REPLACEMENT_CARD_NUMBER), text);
+        assertFalse(text.contains(MASKED_CARD_NUMBER), text);
+        assertFalse(text.contains(MASKED_CVV), text);
+        assertTrue(text.contains("replacementCardNumber: [scrubbed]"), text);
+        assertTrue(text.contains("creditCardNumber: [scrubbed]"), text);
+        assertTrue(text.contains("cvv: [scrubbed]"), text);
+        assertTrue(
+                text.contains("lastFourDigits: JsonNullable[4242]"),
+                "other fields print as before");
+        assertTrue(
+                text.contains("cardReplaced: JsonNullable[true]"), "other fields print as before");
+    }
+
+    @Test
+    void paymentMethodResponseToStringScrubsCardFields() {
+        assertResponseCardFieldsScrubbed(responseCardFieldsSet().toString());
+    }
+
+    @Test
+    void transactionResponseToStringScrubsNestedCardFields() {
+        TransactionResponse transaction =
+                new TransactionResponse()
+                        .merchantTransactionId(TestClient.MTX)
+                        .paymentMethod(responseCardFieldsSet());
+
+        String text = transaction.toString();
+
+        assertResponseCardFieldsScrubbed(text);
+        assertTrue(text.contains(TestClient.MTX), "other fields print as before");
+    }
+
+    @Test
+    void deserializedChargeResponseToStringScrubsCardFields() throws Exception {
+        // What a merchant actually prints: the charge response as the core binds it.
+        TransactionResponse transaction =
+                mapper.readValue(
+                        SyntheticData.transaction(1, TestClient.MTX)
+                                .replaceFirst(
+                                        "\\}$",
+                                        ",\"paymentMethod\":{\"replacementCardNumber\":\""
+                                                + REPLACEMENT_CARD_NUMBER
+                                                + "\",\"creditCardNumber\":\""
+                                                + MASKED_CARD_NUMBER
+                                                + "\",\"cvv\":\""
+                                                + MASKED_CVV
+                                                + "\",\"cardReplaced\":true,"
+                                                + "\"lastFourDigits\":\"4242\"}}"),
+                        TransactionResponse.class);
+
+        assertEquals(
+                REPLACEMENT_CARD_NUMBER, transaction.getPaymentMethod().getReplacementCardNumber());
+        assertResponseCardFieldsScrubbed(transaction.toString());
+    }
+
+    @Test
+    void paymentRequestToStringScrubsTheCardItSends() {
+        String text = requestWithCard().toString();
+
+        assertFalse(text.contains(CARD_NUMBER), text);
+        assertFalse(text.contains(CVV), text);
+        assertTrue(text.contains("number: [scrubbed]"), text);
+        assertTrue(text.contains("cardVerificationCode: [scrubbed]"), text);
+        assertTrue(text.contains("fullPan: [scrubbed]"), text);
+        assertTrue(text.contains("expiryMonth: 12"), "other fields print as before");
+        assertTrue(text.contains(TestClient.MTX), "other fields print as before");
+    }
+
+    @Test
+    void cardModelsToStringScrubOnTheirOwn() {
+        String card = new CreditCard().number(CARD_NUMBER).cardVerificationCode(CVV).toString();
+        assertFalse(card.contains(CARD_NUMBER), card);
+        assertFalse(card.contains(CVV), card);
+        assertTrue(card.contains("number: [scrubbed]"), card);
+        assertTrue(card.contains("cardVerificationCode: [scrubbed]"), card);
+
+        String rtn = new RtnDataAdditionalTransactionData().fullPan(CARD_NUMBER).toString();
+        assertFalse(rtn.contains(CARD_NUMBER), rtn);
+        assertTrue(rtn.contains("fullPan: [scrubbed]"), rtn);
+
+        String recacheCard =
+                new PaymentMethodRecacheRequestPaymentMethodCreditCard()
+                        .verificationValue(CVV)
+                        .toString();
+        assertFalse(recacheCard.contains(CVV), recacheCard);
+        assertTrue(recacheCard.contains("verificationValue: [scrubbed]"), recacheCard);
+    }
+
+    @Test
+    void recacheRequestToStringScrubsNestedVerificationValue() {
+        String text = recacheRequest().toString();
+
+        assertFalse(text.contains(CVV), text);
+        assertTrue(text.contains("verificationValue: [scrubbed]"), text);
+    }
+
+    @Test
+    void maskedCardFieldsOnOtherResponsesAreScrubbedToo() {
+        String write =
+                new PaymentMethodWriteResponse()
+                        .creditCardNumber(MASKED_CARD_NUMBER)
+                        .cvv(MASKED_CVV)
+                        .toString();
+        assertFalse(write.contains(MASKED_CARD_NUMBER), write);
+        assertFalse(write.contains(MASKED_CVV), write);
+        assertTrue(write.contains("creditCardNumber: [scrubbed]"), write);
+        assertTrue(write.contains("cvv: [scrubbed]"), write);
+
+        String listed =
+                new TransactionListPaymentMethod().creditCardNumber(MASKED_CARD_NUMBER).toString();
+        assertFalse(listed.contains(MASKED_CARD_NUMBER), listed);
+        assertTrue(listed.contains("creditCardNumber: [scrubbed]"), listed);
+    }
+
+    @Test
+    void absentCardFieldsPrintAsBefore() {
+        String response = new PaymentMethodResponse().toString();
+        assertTrue(response.contains("creditCardNumber: JsonNullable.undefined"), response);
+        assertTrue(response.contains("cvv: JsonNullable.undefined"), response);
+        assertTrue(response.contains("replacementCardNumber: null"), response);
+        assertFalse(response.contains("[scrubbed]"), response);
+
+        String card = new CreditCard().toString();
+        assertTrue(card.contains("number: null"), card);
+        assertTrue(card.contains("cardVerificationCode: JsonNullable.undefined"), card);
+        assertFalse(card.contains("[scrubbed]"), card);
+
+        String recacheCard = new PaymentMethodRecacheRequestPaymentMethodCreditCard().toString();
+        assertTrue(recacheCard.contains("verificationValue: null"), recacheCard);
+        assertFalse(recacheCard.contains("[scrubbed]"), recacheCard);
+
+        String rtn = new RtnDataAdditionalTransactionData().toString();
+        assertTrue(rtn.contains("fullPan: null"), rtn);
+        assertFalse(rtn.contains("[scrubbed]"), rtn);
+    }
+
+    @Test
+    void explicitNullCardFieldsPrintAsBefore() {
+        PaymentMethodResponse response =
+                new PaymentMethodResponse()
+                        .creditCardNumber(null)
+                        .cvv(null)
+                        .replacementCardNumber(null);
+        String text = response.toString();
+        assertTrue(text.contains("creditCardNumber: JsonNullable[null]"), text);
+        assertTrue(text.contains("cvv: JsonNullable[null]"), text);
+        assertTrue(text.contains("replacementCardNumber: null"), text);
+        assertFalse(text.contains("[scrubbed]"), text);
+
+        // A null JsonNullable holder (reachable through the _JsonNullable setter) prints null.
+        PaymentMethodResponse nullHolder = new PaymentMethodResponse();
+        nullHolder.setCreditCardNumber_JsonNullable(null);
+        assertTrue(nullHolder.toString().contains("creditCardNumber: null"));
+
+        String card = new CreditCard().cardVerificationCode(null).toString();
+        assertTrue(card.contains("cardVerificationCode: JsonNullable[null]"), card);
+        assertFalse(card.contains("[scrubbed]"), card);
+    }
+
+    @Test
+    void jsonFormKeepsEveryCardValueAndRoundTrips() throws Exception {
+        TransactionResponse transaction =
+                new TransactionResponse()
+                        .merchantTransactionId(TestClient.MTX)
+                        .paymentMethod(responseCardFieldsSet());
+
+        String json = mapper.writeValueAsString(transaction);
+        assertTrue(json.contains("\"replacementCardNumber\":\"" + REPLACEMENT_CARD_NUMBER + "\""));
+        assertTrue(json.contains("\"creditCardNumber\":\"" + MASKED_CARD_NUMBER + "\""));
+        assertTrue(json.contains("\"cvv\":\"" + MASKED_CVV + "\""));
+        assertFalse(json.contains("[scrubbed]"));
+        PaymentMethodResponse back =
+                mapper.readValue(json, TransactionResponse.class).getPaymentMethod();
+        assertEquals(REPLACEMENT_CARD_NUMBER, back.getReplacementCardNumber());
+        assertEquals(MASKED_CARD_NUMBER, back.getCreditCardNumber());
+        assertEquals(MASKED_CVV, back.getCvv());
+
+        String requestJson = mapper.writeValueAsString(requestWithCard());
+        assertTrue(requestJson.contains("\"number\":\"" + CARD_NUMBER + "\""));
+        assertTrue(requestJson.contains("\"cardVerificationCode\":\"" + CVV + "\""));
+        assertTrue(requestJson.contains("\"fullPan\":\"" + CARD_NUMBER + "\""));
+        assertFalse(requestJson.contains("[scrubbed]"));
+        PaymentRequest requestBack = mapper.readValue(requestJson, PaymentRequest.class);
+        assertEquals(CARD_NUMBER, requestBack.getPaymentMethod().getCreditCard().getNumber());
+        assertEquals(CVV, requestBack.getPaymentMethod().getCreditCard().getCardVerificationCode());
+        assertEquals(
+                CARD_NUMBER, requestBack.getRtnData().getAdditionalTransactionData().getFullPan());
+
+        String recacheJson = mapper.writeValueAsString(recacheRequest());
+        assertTrue(recacheJson.contains("\"verificationValue\":\"" + CVV + "\""));
+        assertEquals(
+                CVV,
+                mapper.readValue(recacheJson, PaymentMethodRecacheRequest.class)
+                        .getPaymentMethod()
+                        .getCreditCard()
+                        .getVerificationValue());
     }
 }

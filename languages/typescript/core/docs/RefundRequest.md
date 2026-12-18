@@ -9,6 +9,7 @@ Name | Type
 ------------ | -------------
 `merchantTransactionId` | string
 `amount` | number
+`gatewayFields` | { [key: string]: any; }
 
 ## Example
 
@@ -19,6 +20,7 @@ import type { RefundRequest } from ''
 const example = {
   "merchantTransactionId": refund_order_12345,
   "amount": 1000,
+  "gatewayFields": {"adyen":{"merchantRefundReason":"CUSTOMER REQUEST"}},
 } satisfies RefundRequest
 
 console.log(example)

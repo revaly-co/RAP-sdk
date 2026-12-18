@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.Logging;
 using Revaly.Sdk.Errors;
 using Revaly.Sdk.Logging;
@@ -94,6 +95,37 @@ public class LogCaptureTests
         // The failed charge's trace carries the failure class and correlation id.
         Assert.Contains(traces, t => t.FailureClass == nameof(RapFailureClass.TransientFailure));
         Assert.Contains(traces, t => t.CorrelationId == SyntheticData.CorrelationId);
+    }
+
+    [Fact]
+    public async Task Debug_log_and_wire_trace_scrub_a_returned_replacement_card_number()
+    {
+        // ADR-SDK-020 amendment of 2026-12-10 (SC-1078): from spec v2.22.0 a charge response
+        // can carry the full replacementCardNumber. It is not on the scrubber's allowlist, so
+        // the debug log and the wire trace print [scrubbed] in its place. Synthetic value only.
+        const string replacementCardNumber = "1078107910781079";
+        var mock = new RapMockTransport();
+        mock.Charge().Returns(HttpStatusCode.OK,
+            "{\"transactionId\":\"" + SyntheticData.TransactionId + "\",\"transactionStatus\":1," +
+            "\"transactionType\":\"charge\",\"merchantTransactionId\":\"" + SyntheticData.MerchantTransactionId + "\"," +
+            "\"currency\":\"USD\",\"amount\":1999,\"paymentMethod\":{\"cardReplaced\":true," +
+            "\"replacementCardNumber\":\"" + replacementCardNumber + "\"}}");
+        var logs = new CapturingLoggerFactory(LogLevel.Debug);
+        var traces = new List<RapWireTrace>();
+        using (var client = TestClient.Create(mock, loggerFactory: logs, wireTraceHook: traces.Add))
+        {
+            var transaction = (await client.Payments.ChargePaymentAsync(TestClient.ChargeRequest())).Ok();
+            // The response carried the number: the caller still reads it in code.
+            Assert.Equal(replacementCardNumber, transaction!.PaymentMethod!.ReplacementCardNumber);
+        }
+
+        var output = logs.AllOutput;
+        Assert.DoesNotContain(replacementCardNumber, output, StringComparison.Ordinal);
+        Assert.Contains("\"replacementCardNumber\":\"" + RapScrubber.Scrubbed + "\"", output, StringComparison.Ordinal);
+
+        var trace = Assert.Single(traces);
+        Assert.DoesNotContain(replacementCardNumber, trace.ResponseBody ?? "", StringComparison.Ordinal);
+        Assert.Contains("\"replacementCardNumber\":\"" + RapScrubber.Scrubbed + "\"", trace.ResponseBody ?? "", StringComparison.Ordinal);
     }
 
     [Fact]

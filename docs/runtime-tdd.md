@@ -108,6 +108,16 @@ GET-only and side-effect-free — the only loop the runtime owns (ADR-SDK-004).
   telemetry directly.
 - Wire-trace hook: request/response observer receiving **scrubbed** payloads (scrubbing in the
   runtime, not the consumer), for Enablement escalations.
+- **Model text forms redact card fields** (ADR-SDK-020 amendment of 2026-12-10, SC-1078): when a
+  caller prints a generated model object, the text form shows `[scrubbed]` in place of a card
+  number or verification value that holds a value (the list is `CARD_FIELDS` in
+  `pipeline/generate.sh`), at every depth, in .NET `ToString()`, Java `toString()`, PHP string
+  cast, `var_dump` and `print_r`, Python `to_str()`, TypeScript `util.inspect` and `console.log`,
+  and Go `%v`, `%+v` and `%#v`; Python's `repr()` and `str()` leave the field out. Values,
+  getters and every JSON form are unchanged, so a caller still reads and stores
+  `replacementCardNumber`. Edges: TypeScript covers the response models the SDK builds, not
+  request objects the caller writes; PHP `var_export()` and `serialize()` show the values; a
+  caller's own JSON logging writes them.
 
 **[Proposed]** Scrub by allowlist (emit only known-safe fields); central scrub function per
 runtime, tested against the full payload schema; CI log-capture test asserts no sensitive material

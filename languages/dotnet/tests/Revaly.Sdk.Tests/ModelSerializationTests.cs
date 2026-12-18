@@ -1,5 +1,9 @@
+using System.Net;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Revaly.Sdk.Core.Client;
 using Revaly.Sdk.Core.Model;
+using Revaly.Sdk.Logging;
 using Revaly.Sdk.Testing;
 using Revaly.Sdk.Tests.TestSupport;
 
@@ -11,7 +15,9 @@ namespace Revaly.Sdk.Tests;
 /// inner enums must be guarded by Option.IsSet — the stock template dereferenced the
 /// unset Option and crashed any request that omitted them. Also pins the listTransactions
 /// oneOf wrapper (ListTransactions200ResponseInner): each row binds its own branch, and an
-/// unknown additive field never moves it.
+/// unknown additive field never moves it. Also pins the ADR-SDK-020 amendment of
+/// 2026-12-10 (SC-1078): a model's ToString() prints [scrubbed] for each card field that
+/// holds a value, on its own and nested, while properties and JSON keep every value.
 /// </summary>
 public class ModelSerializationTests
 {
@@ -150,5 +156,206 @@ public class ModelSerializationTests
         var body = Assert.Single(mock.Requests).Body!;
         Assert.Contains("\"paymentMethodType\":\"creditCard\"", body, StringComparison.Ordinal);
         Assert.Contains("\"cardType\":\"visa\"", body, StringComparison.Ordinal);
+    }
+
+    // ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 7. Synthetic values only.
+    private const string ReplacementCardNumber = "1078107910781079";
+    private const string MaskedCardNumber = "****-****-****-4242";
+    private const string MaskedCvv = "***";
+    private const string CardNumber = "4242424242424242";
+    private const string CardCvv = "737";
+    private const string RecacheVerificationValue = "7373";
+    private const string RtnFullPan = "4000056655665556";
+
+    private const string ChargeResponseWithReplacementCard =
+        "{\"transactionId\":\"" + SyntheticData.TransactionId + "\",\"transactionStatus\":1," +
+        "\"transactionType\":\"charge\",\"merchantTransactionId\":\"" + SyntheticData.MerchantTransactionId + "\"," +
+        "\"currency\":\"USD\",\"amount\":1999,\"paymentMethod\":{\"paymentMethodId\":\"pm-1\"," +
+        "\"creditCardNumber\":\"" + MaskedCardNumber + "\",\"expiryMonth\":\"11\",\"expiryYear\":\"2031\"," +
+        "\"cardReplaced\":true,\"replacementCardNumber\":\"" + ReplacementCardNumber + "\"," +
+        "\"cvv\":\"" + MaskedCvv + "\",\"lastFourDigits\":\"1079\"}}";
+
+    private static async Task<TransactionResponse> ChargeReturningAsync(string responseBody)
+    {
+        var mock = new RapMockTransport();
+        mock.Charge().Returns(HttpStatusCode.OK, responseBody);
+        using var client = TestClient.Create(mock);
+
+        var transaction = (await client.Payments.ChargePaymentAsync(TestClient.ChargeRequest())).Ok();
+
+        Assert.NotNull(transaction);
+        return transaction;
+    }
+
+    private static JsonSerializerOptions CoreJsonOptions()
+    {
+        var services = new ServiceCollection();
+        _ = new HostConfiguration(services);
+        using var provider = services.BuildServiceProvider();
+        return provider.GetRequiredService<JsonSerializerOptionsProvider>().Options;
+    }
+
+    private static void AssertScrubbed(string text, string member, string value)
+    {
+        Assert.DoesNotContain(value, text, StringComparison.Ordinal);
+        Assert.Contains($"  {member}: {RapScrubber.Scrubbed}\n", text, StringComparison.Ordinal);
+    }
+
+    private static PaymentRequest ChargeRequestWithCard(CreditCard card)
+        => new(
+            amount: 1999,
+            merchantTransactionId: SyntheticData.MerchantTransactionId,
+            currency: new Option<string?>("USD"),
+            paymentMethod: new Option<PaymentMethod?>(new PaymentMethod(
+                creditCard: new Option<CreditCard?>(card))));
+
+    [Fact]
+    public async Task Text_form_of_a_charge_response_prints_scrubbed_for_the_returned_card_fields()
+    {
+        var transaction = await ChargeReturningAsync(ChargeResponseWithReplacementCard);
+        var paymentMethod = Assert.IsType<PaymentMethodResponse>(transaction.PaymentMethod);
+
+        // The values themselves are unchanged: the merchant reads and stores them in code.
+        Assert.Equal(ReplacementCardNumber, paymentMethod.ReplacementCardNumber);
+        Assert.Equal(MaskedCardNumber, paymentMethod.CreditCardNumber);
+        Assert.Equal(MaskedCvv, paymentMethod.Cvv);
+
+        // On its own, and nested: TransactionResponse.ToString() calls the nested model's.
+        foreach (var text in new[] { paymentMethod.ToString(), transaction.ToString() })
+        {
+            AssertScrubbed(text, "ReplacementCardNumber", ReplacementCardNumber);
+            AssertScrubbed(text, "CreditCardNumber", MaskedCardNumber);
+            AssertScrubbed(text, "Cvv", MaskedCvv);
+            // Every other field prints as before.
+            Assert.Contains("  LastFourDigits: 1079\n", text, StringComparison.Ordinal);
+            Assert.Contains("  ExpiryMonth: 11\n", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Text_form_of_a_charge_request_prints_scrubbed_for_the_card_number_and_verification_code()
+    {
+        var card = new CreditCard(CardNumber, "12", "2030", cardVerificationCode: new Option<string?>(CardCvv));
+        var request = ChargeRequestWithCard(card);
+
+        Assert.Equal(CardNumber, card.Number);
+        Assert.Equal(CardCvv, card.CardVerificationCode);
+
+        // On its own, and nested: PaymentRequest -> PaymentMethod -> CreditCard.
+        foreach (var text in new[] { card.ToString(), request.ToString() })
+        {
+            AssertScrubbed(text, "Number", CardNumber);
+            AssertScrubbed(text, "CardVerificationCode", CardCvv);
+            Assert.Contains("  ExpiryMonth: 12\n", text, StringComparison.Ordinal);
+            Assert.Contains("  ExpiryYear: 2030\n", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Text_form_of_a_recache_request_prints_scrubbed_for_the_verification_value()
+    {
+        var card = new PaymentMethodRecacheRequestPaymentMethodCreditCard(RecacheVerificationValue);
+        var request = new PaymentMethodRecacheRequest(new PaymentMethodRecacheRequestPaymentMethod(card));
+
+        Assert.Equal(RecacheVerificationValue, card.VerificationValue);
+        foreach (var text in new[] { card.ToString(), request.ToString() })
+        {
+            AssertScrubbed(text, "VerificationValue", RecacheVerificationValue);
+        }
+    }
+
+    [Fact]
+    public void Text_form_of_rtn_data_prints_scrubbed_for_the_full_pan()
+    {
+        var additional = new RtnDataAdditionalTransactionData(fullPan: new Option<string?>(RtnFullPan));
+        var rtnData = new RtnData(additionalTransactionData: new Option<RtnDataAdditionalTransactionData?>(additional));
+
+        Assert.Equal(RtnFullPan, additional.FullPan);
+        foreach (var text in new[] { additional.ToString(), rtnData.ToString() })
+        {
+            AssertScrubbed(text, "FullPan", RtnFullPan);
+        }
+    }
+
+    [Fact]
+    public void Text_form_prints_an_absent_or_null_card_field_as_before()
+    {
+        var nullOption = new Option<string?>(null);
+        var responses = new[]
+        {
+            new PaymentMethodResponse(),
+            new PaymentMethodResponse(creditCardNumber: nullOption, replacementCardNumber: nullOption, cvv: nullOption),
+        };
+        foreach (var text in responses.Select(r => r.ToString()))
+        {
+            Assert.Contains("  CreditCardNumber: \n", text, StringComparison.Ordinal);
+            Assert.Contains("  ReplacementCardNumber: \n", text, StringComparison.Ordinal);
+            Assert.Contains("  Cvv: \n", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(RapScrubber.Scrubbed, text, StringComparison.Ordinal);
+        }
+
+        foreach (var text in new[]
+                 {
+                     new RtnDataAdditionalTransactionData().ToString(),
+                     new RtnDataAdditionalTransactionData(fullPan: nullOption).ToString(),
+                 })
+        {
+            Assert.Contains("  FullPan: \n", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(RapScrubber.Scrubbed, text, StringComparison.Ordinal);
+        }
+
+        foreach (var text in new[]
+                 {
+                     new CreditCard(CardNumber, "12", "2030").ToString(),
+                     new CreditCard(CardNumber, "12", "2030", cardVerificationCode: nullOption).ToString(),
+                 })
+        {
+            Assert.Contains("  CardVerificationCode: \n", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Json_form_keeps_every_card_field_value_and_round_trips_it()
+    {
+        var options = CoreJsonOptions();
+
+        var transaction = await ChargeReturningAsync(ChargeResponseWithReplacementCard);
+        var responseJson = JsonSerializer.Serialize(transaction, options);
+        Assert.Contains($"\"replacementCardNumber\":\"{ReplacementCardNumber}\"", responseJson, StringComparison.Ordinal);
+        Assert.Contains($"\"creditCardNumber\":\"{MaskedCardNumber}\"", responseJson, StringComparison.Ordinal);
+        Assert.Contains($"\"cvv\":\"{MaskedCvv}\"", responseJson, StringComparison.Ordinal);
+        var paymentMethodBack = JsonSerializer.Deserialize<TransactionResponse>(responseJson, options)!.PaymentMethod!;
+        Assert.Equal(ReplacementCardNumber, paymentMethodBack.ReplacementCardNumber);
+        Assert.Equal(MaskedCardNumber, paymentMethodBack.CreditCardNumber);
+        Assert.Equal(MaskedCvv, paymentMethodBack.Cvv);
+
+        var card = new CreditCard(CardNumber, "12", "2030", cardVerificationCode: new Option<string?>(CardCvv));
+        var cardJson = JsonSerializer.Serialize(card, options);
+        Assert.Contains($"\"number\":\"{CardNumber}\"", cardJson, StringComparison.Ordinal);
+        Assert.Contains($"\"cardVerificationCode\":\"{CardCvv}\"", cardJson, StringComparison.Ordinal);
+        var cardBack = JsonSerializer.Deserialize<CreditCard>(cardJson, options)!;
+        Assert.Equal(CardNumber, cardBack.Number);
+        Assert.Equal(CardCvv, cardBack.CardVerificationCode);
+
+        var recache = new PaymentMethodRecacheRequestPaymentMethodCreditCard(RecacheVerificationValue);
+        var recacheJson = JsonSerializer.Serialize(recache, options);
+        Assert.Contains($"\"verificationValue\":\"{RecacheVerificationValue}\"", recacheJson, StringComparison.Ordinal);
+        Assert.Equal(RecacheVerificationValue,
+            JsonSerializer.Deserialize<PaymentMethodRecacheRequestPaymentMethodCreditCard>(recacheJson, options)!.VerificationValue);
+
+        var additional = new RtnDataAdditionalTransactionData(fullPan: new Option<string?>(RtnFullPan));
+        var additionalJson = JsonSerializer.Serialize(additional, options);
+        Assert.Contains($"\"fullPan\":\"{RtnFullPan}\"", additionalJson, StringComparison.Ordinal);
+        Assert.Equal(RtnFullPan,
+            JsonSerializer.Deserialize<RtnDataAdditionalTransactionData>(additionalJson, options)!.FullPan);
+
+        // The request the SDK sends still carries the card values on the wire.
+        var mock = new RapMockTransport();
+        mock.Charge().ReturnsApproved();
+        using var client = TestClient.Create(mock);
+        await client.Payments.ChargePaymentAsync(ChargeRequestWithCard(card));
+        var body = Assert.Single(mock.Requests).Body!;
+        Assert.Contains($"\"number\":\"{CardNumber}\"", body, StringComparison.Ordinal);
+        Assert.Contains($"\"cardVerificationCode\":\"{CardCvv}\"", body, StringComparison.Ordinal);
     }
 }

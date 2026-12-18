@@ -13,6 +13,7 @@ Name | Type
 `expiryYear` | string
 `expiryUpdated` | boolean
 `cardReplaced` | boolean
+`replacementCardNumber` | string
 `cvv` | string
 `firstName` | string
 `lastName` | string
@@ -45,6 +46,7 @@ const example = {
   "expiryYear": 2025,
   "expiryUpdated": true,
   "cardReplaced": true,
+  "replacementCardNumber": 1078107910781079,
   "cvv": ***,
   "firstName": John,
   "lastName": Doe,

@@ -9,12 +9,12 @@ before anything downstream runs (`../docs/pipeline-and-release.md` §2).
 
 | Field | Value |
 | --- | --- |
-| Release | [`spec/v2.21.0+66e302b`](https://github.com/revaly-co/Backbone/releases/tag/spec%2Fv2.21.0%2B66e302b) (platform repo) |
-| Spec version | 2.21.0 |
-| Source commit | `66e302b23f3ea0d740bcb10d4efd2e5c6ace566f` |
+| Release | [`spec/v2.25.0+cb8b7d1`](https://github.com/revaly-co/Backbone/releases/tag/spec%2Fv2.25.0%2Bcb8b7d1) (platform repo) |
+| Spec version | 2.25.0 |
+| Source commit | `cb8b7d1c02600554b41277f4422e7430651cad88` |
 | Gates | lint ✅ · bundle ✅ · breaking ✅ · contract suite ✅ (see [`provenance.json`](provenance.json)) |
-| sha256 (`openapi.bundled.yaml`) | `c8e8c5a7efee972cca00598a5ca8ca8b420b64e6f85cbf5e9d0031eb6400849d` |
-| Pinned | 2026-11-26 |
+| sha256 (`openapi.bundled.yaml`) | `65ec578454828f14103db334a6f6e3a74732688badec836689c1f4eb349994e1` |
+| Pinned | 2026-12-18 |
 
 Pin history: `v2.1.2+9af661b` (2026-07-14, first pin — int64 `maximum` fix, Backbone PR #241)
 → `v2.1.3+e75c71a` (2026-07-15 — orphan `PaymentMethodRequest` schema dropped, Backbone PR #242)
@@ -106,16 +106,28 @@ value lists, and `rtnData.customerData.email` is bounded at 256 characters inste
 calling API key, which the operation and the field's description now state (v2.21.0, EI-117,
 Backbone PRs #509, #515 and #520; prose only, the field exists since v2.18.0). No SDK refuses a
 longer string before sending (ADR-SDK-034); the breaking gate reports `pass`; no error-code,
-verdict or status change).
+verdict or status change; released 2026-11-26 as v0.11.1, PHP v0.12.1) → `v2.25.0+cb8b7d1`
+(2026-12-18, SC-1078 — four platform artifacts in one bump; the bundle differs from v2.21.0 in
+37 added and 8 removed lines: the optional `PaymentMethodResponse.replacementCardNumber`, the full
+number of the card that replaced the card number the merchant sent, returned only on the charge
+or authorize response (v2.22.0, Backbone PR #559), with its second source, the card vault's
+Account Updater, described in v2.25.0 (SC-1169, Backbone PR #629, prose only);
+`rtnData.partnerRiskData.transactionRiskScore` bounded at 32 characters instead of 10 and the
+Trusted MID wording dropped from `providerAuthDecision` and `providerAuthDecisionCode` (v2.23.0,
+Backbone PR #571); the optional, nullable `RefundRequest.gatewayFields` (v2.24.0, EI-293,
+Backbone PR #613). It ships with the ADR-SDK-020 amendment of 2026-12-10 (OQ-20): every SDK's
+model text forms print `[scrubbed]` for card numbers and verification values. The breaking gate
+reports `pass` on all four; no error-code, verdict or status change).
 
-Fourteen published artifacts were never consumed and are superseded rather than skipped:
+Seventeen published artifacts were never consumed and are superseded rather than skipped:
 `v2.3.1+40d659b` (2026-08-10), `v2.5.0+6d41224` (2026-08-27), `v2.8.0+95bd397`,
 `v2.9.0+026291d`, `v2.10.0+65b730f`, `v2.11.0+8241a0d`, `v2.12.0+c1c7485`,
 `v2.12.1+4bd7ff6` (2026-10-05 to 2026-10-19, absorbed by the v2.12.2 pin; `v2.12.0` breaks
 the .NET core build, so it is not a usable pin on its own), and `v2.13.1+f6b9766`,
 `v2.14.0+66c63c6`, `v2.14.1+d3c5b38` (2026-10-29 to 2026-11-02, absorbed by the v2.15.0 pin),
 and `v2.16.1+8cf9914`, `v2.17.0+19b899b` (2026-11-12 and 2026-11-19, absorbed by the v2.18.0
-pin), and `v2.20.0+92f2191` (2026-11-25, absorbed by the v2.21.0 pin).
+pin), and `v2.20.0+92f2191` (2026-11-25, absorbed by the v2.21.0 pin), and `v2.22.0+27181a3`,
+`v2.23.0+01505ac`, `v2.24.0+d4b2d74` (2026-12-08 to 2026-12-17, absorbed by the v2.25.0 pin).
 
 [`openapi.bundled.yaml.sha256`](openapi.bundled.yaml.sha256) and
 [`provenance.json`](provenance.json) are verbatim copies of the release assets, committed as
@@ -126,7 +138,7 @@ review- and CI-verifiable evidence alongside the pin.
 From the repo root:
 
 ```sh
-gh release download "spec/v2.21.0+66e302b" -R revaly-co/Backbone -D /tmp/rap-spec --clobber
+gh release download "spec/v2.25.0+cb8b7d1" -R revaly-co/Backbone -D /tmp/rap-spec --clobber
 (cd /tmp/rap-spec && sha256sum -c openapi.bundled.yaml.sha256)
 diff /tmp/rap-spec/openapi.bundled.yaml.sha256 spec/openapi.bundled.yaml.sha256
 diff /tmp/rap-spec/provenance.json spec/provenance.json

@@ -6,7 +6,7 @@ Risk scores and trust signals from the producer. All fields optional.
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**transaction_risk_score** | **str** | Transaction-level risk score assigned by the producer. String to accommodate decimal scores. | [optional] 
+**transaction_risk_score** | **str** | The fraud prevention platform&#39;s evaluation of the transaction, in the platform&#39;s own scheme: a score or a short word such as Approve or Not Evaluated, sent as the platform returned it. | [optional] 
 **is_trusted_mid_partner** | **bool** | True if the producer is operating in Trusted MID capacity for this transaction. | [optional] 
 **customer_risk_score** | **str** | Customer-level risk score. | [optional] 
 **device_risk_score** | **str** | Device-level risk score. | [optional] 

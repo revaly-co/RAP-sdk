@@ -4,8 +4,8 @@
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**ProviderAuthDecision** | Pointer to **string** | Authorization decision from the producer. Required for Trusted MID flows. | [optional] 
-**ProviderAuthDecisionCode** | Pointer to **string** | Provider-specific reason code for the auth decision. Required for Trusted MID flows. | [optional] 
+**ProviderAuthDecision** | Pointer to **string** | Authorization decision from the producer. This is the producer&#39;s own authorization decision, not the fraud prevention platform&#39;s evaluation, which goes in partnerRiskData.transactionRiskScore. | [optional] 
+**ProviderAuthDecisionCode** | Pointer to **string** | Provider-specific reason code for the auth decision. | [optional] 
 **PaymentRail** | Pointer to **string** | Payment routing rail. | [optional] 
 **PosEntryMode** | Pointer to **string** | Credential capture method at the point of sale. | [optional] 
 **RetrievalReferenceNumber** | Pointer to **string** | Transaction retrieval reference number. | [optional] 

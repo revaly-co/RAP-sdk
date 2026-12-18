@@ -204,6 +204,12 @@ Synthetic data only — no real PAN/CVV/PII ever appears in the mock.
   (the API key is also absent from every error message).
 - `wireTraceHook`: a request/response observer for Enablement escalations — payloads
   arrive already scrubbed by the runtime's central allowlist scrubber.
+- `console.log` and `util.inspect` of a response model the SDK returns show `[scrubbed]` in
+  place of a card number or verification value, including `replacementCardNumber` on a
+  charge or authorize response, at every depth. The properties, `JSON.stringify` and the
+  `ToJSON` functions keep the real values, so read and store `replacementCardNumber` in
+  code; logging a model's JSON writes the values. Request objects are your own object
+  literals, so printing one shows what you put in it.
 - Every response and every typed error carries the `X-Correlation-ID`; quote it in
   support tickets to join RAP-core telemetry directly.
 

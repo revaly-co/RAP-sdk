@@ -8,8 +8,8 @@ Core transaction signals supplied by the request producer. Transaction-routing f
 
 | Name | Type | Description | Notes |
 |------------ | ------------- | ------------- | -------------|
-|**providerAuthDecision** | [**ProviderAuthDecisionEnum**](#ProviderAuthDecisionEnum) | Authorization decision from the producer. Required for Trusted MID flows. |  [optional] |
-|**providerAuthDecisionCode** | **String** | Provider-specific reason code for the auth decision. Required for Trusted MID flows. |  [optional] |
+|**providerAuthDecision** | [**ProviderAuthDecisionEnum**](#ProviderAuthDecisionEnum) | Authorization decision from the producer. This is the producer&#39;s own authorization decision, not the fraud prevention platform&#39;s evaluation, which goes in partnerRiskData.transactionRiskScore. |  [optional] |
+|**providerAuthDecisionCode** | **String** | Provider-specific reason code for the auth decision. |  [optional] |
 |**paymentRail** | [**PaymentRailEnum**](#PaymentRailEnum) | Payment routing rail. |  [optional] |
 |**posEntryMode** | [**PosEntryModeEnum**](#PosEntryModeEnum) | Credential capture method at the point of sale. |  [optional] |
 |**retrievalReferenceNumber** | **String** | Transaction retrieval reference number. |  [optional] |

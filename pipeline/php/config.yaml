@@ -16,6 +16,13 @@
 # as the stock template prints them; in the rtnData models only, the step below then
 # removes the minLength, pattern, minimum and value-list checks. The API layer's
 # path-parameter bounds (api.mustache) are untouched.
+# The same fork, edited 2026-12-18 (SC-1078, ADR-SDK-020 amendment of 2026-12-10): __toString()
+# encodes the sanitized tree through scrubCardFields(), which replaces the value of each card
+# field (CARD_FIELDS in pipeline/generate.sh) with [scrubbed] at every depth, and a new
+# __debugInfo() returns the container with the same replacement (keys matched through
+# attributeMap()), which var_dump() and print_r() call for each nested model. jsonSerialize()
+# and toHeaderValue() keep every value. generate.sh fails generation if the fork's card-field
+# list differs from CARD_FIELDS.
 # pipeline/generate.sh rtnData step — added 2026-11-26 (SC-1018, ADR-SDK-034 amendment).
 # In lib/Model/RtnData*.php only (RtnData and its ten nested models, the only schemas the
 # platform exempts), it deletes, in the setters, the pattern, minimum and minLength throws

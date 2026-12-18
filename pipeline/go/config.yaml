@@ -45,6 +45,15 @@
 #     the branch type, so additive fields survive at every nesting level. Also restores
 #     the convenience constructors, GetActualInstance, and fail-loud null handling the
 #     stock anyOf leg lacks. Pinned by languages/go/tests/anyof_discrimination_test.go.
+# pipeline/generate.sh text-form step (go, 2026-12-18, SC-1078, ADR-SDK-020 amendment of
+# 2026-12-10, decision 4): appends String() and GoString() (value receivers) to
+# model_credit_card.go and model_payment_method_recache_request_payment_method_credit_card.go,
+# the two models whose card field is a plain string; each formats the method-free _<Model>
+# copy with the field replaced by [scrubbed] when it is not empty. Optional card fields
+# (*string, NullableString) already print as pointer addresses. A step, not a fork of
+# model.mustache (which would add both methods to every model), as the amendment's stated
+# exception to the ADR-SDK-023 order. It fails generation if a target file, its _<Model> type
+# or the plain string field is missing, or if either method already exists.
 generatorName: go
 
 additionalProperties:

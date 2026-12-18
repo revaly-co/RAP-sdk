@@ -190,6 +190,9 @@ rather than merges.
 5. **Logging stays values-free.** No payload values at default verbosity; debug scrubs PAN, CVV
    and PII; API keys appear in neither logs nor exception messages. Scrubbing goes through the one
    central allowlist function per runtime, and every language ships log-capture tests asserting it.
+   A generated model's text form (printing the object) never shows a card number or verification
+   value (`[scrubbed]`, or left out of Python's `repr()`); the values and the JSON are unchanged
+   (ADR-SDK-020 amendment of 2026-12-10). A card field a new spec adds joins `CARD_FIELDS` in `pipeline/generate.sh`.
 6. **Do not decide open items.** Items in [`docs/open-items.md`](docs/open-items.md) have owners.
    Where code needs an undecided answer, leave a marker referencing the OQ.
 

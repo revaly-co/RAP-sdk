@@ -47,6 +47,11 @@ PAN, CVV, or API keys ever appear in logs or exception messages.
 > expose the raw HTTP body (`RawContent`), and core-level exceptions can carry response
 > content — response bodies can contain PII (names, emails, masked card data). Never log
 > raw core responses or exception payloads; log the correlation id instead.
+>
+> **Printing a model:** a model's `ToString()` shows `[scrubbed]` in place of a card number
+> or verification value, including `replacementCardNumber` on a charge or authorize
+> response, at every depth. The properties and the JSON keep the real values, so read and
+> store `replacementCardNumber` in code; logging a model's JSON writes the values.
 
 ## 2. Charge — and handle all three failure classes
 

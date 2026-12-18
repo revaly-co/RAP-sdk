@@ -7,10 +7,11 @@ post-generation step in `pipeline/generate.sh` is a third sanctioned way to adju
 core, beside generator flags and template overrides, under the rules in
 [Amendment](#amendment--2026-11-27-sc-1020-post-generation-steps) below. Text only: no generated
 file, pipeline script or SDK behaviour changes.
-**Proposed exception:** the ADR-SDK-020 amendment of 2026-12-10 (SC-1078, OQ-20), not yet
-ratified, would use post-generation steps for .NET, Java and Go model text forms where a template
-override would need a new model template fork that changes every model (its decision 4).
-Until it is ratified, the order in the amendment below applies unchanged.
+**Exception:** the ADR-SDK-020 amendment of 2026-12-10 (SC-1078, OQ-20; accepted 2026-12-12 by
+the merge of PR #136) uses post-generation steps for the .NET, Java and Go model text forms where
+a template override would need a new model template fork that changes every model (its decision
+4). It is an exception to the order in decision 1 of the amendment below, for those three steps
+only; implemented 2026-12-18 (rows added to the step table below).
 **Source:** RFC-046 §11 OQ-1 (build gate confirmed at the approval walk); evidence:
 [`../generator-bakeoff.md`](../generator-bakeoff.md) (2026-07-14 — hands-on generation of all
 six cores + July-2026 market research verified against primary sources)
@@ -127,13 +128,18 @@ behaviour changes.
 The Decision above says every mitigation is a generator flag or a template partial. That has not
 been true since 2026-11-05. `pipeline/generate.sh` also runs post-generation steps: after the
 generator writes a core, a step edits a named set of the generated files, inside the same pinned
-image. Three steps exist:
+image. Three steps existed when this amendment was accepted; the four SC-1078 rows were added on
+2026-12-18 under decision 2:
 
-| Step | Added | Files it edits | What it removes | Recorded in |
+| Step | Added | Files it edits | What it removes or changes | Recorded in |
 | --- | --- | --- | --- | --- |
 | Python length step (`generate.sh`, the SC-886 block) | 2026-11-05, SC-886 | `revaly_sdk_core/models/*.py` | `max_length=N` on string fields | ADR-SDK-034: decision 1 decides the change; its Implementation (2026-11-05, SC-886) section records the step, used for Python in place of decision 3's template revision |
 | Python `rtnData` step (the first SC-1018 block) | 2026-11-26, SC-1018 | `revaly_sdk_core/models/rtn_data*.py` | `ge=N`, `min_length=N` and the `_validate_regular_expression` validators | ADR-SDK-034 amendment of 2026-11-26 |
 | PHP `rtnData` step (the second SC-1018 block) | 2026-11-26, SC-1018 | `lib/Model/RtnData*.php` | the setter pattern, minimum and `minLength` checks, the setter sentinel replacements, and the matching `listInvalidProperties()` entries | ADR-SDK-034 amendment of 2026-11-26 |
+| .NET text-form step (the SC-1078 `dotnet` block) | 2026-12-18, SC-1078 | the six `Model/*.cs` files that `CARD_FIELDS` in `generate.sh` names | changes the `ToString()` line of each card field to print `[scrubbed]` for a non-null value | ADR-SDK-020 amendment of 2026-12-10, decision 4; an exception to the order in decision 1 below |
+| Java text-form step (the SC-1078 `java` block) | 2026-12-18, SC-1078 | the six `model/*.java` files that `CARD_FIELDS` names | changes the `toString()` line of each card field to print `[scrubbed]` when a value is present and non-null | ADR-SDK-020 amendment of 2026-12-10, decision 4; an exception to the order in decision 1 below |
+| Python `repr` step (the SC-1078 `python` block) | 2026-12-18, SC-1078 | the six `models/*.py` files that `CARD_FIELDS` names | adds `repr=False` to each card field's `Field(...)`, so `repr()` and `str()` leave the field out | ADR-SDK-020 amendment of 2026-12-10, decision 4 (the SC-886 reason: a template cannot reach one field's declaration) |
+| Go text-form step (the SC-1078 `go` block) | 2026-12-18, SC-1078 | `model_credit_card.go`, `model_payment_method_recache_request_payment_method_credit_card.go` | appends `String()` and `GoString()`, which print the plain-string card field as `[scrubbed]` when it is not empty | ADR-SDK-020 amendment of 2026-12-10, decision 4; an exception to the order in decision 1 below |
 
 Two reasons for using a step are on record: the Python generator hands the model template each
 field's whole declaration as one precomputed string, so a template cannot drop one constraint

@@ -237,6 +237,11 @@ data is synthetic only.
   log-capture tests): identifiers and statuses only, payload values never.
 - The wire-trace hook receives request/response events scrubbed by a central
   allowlist before your code sees them.
+- Printing a model with `%v`, `%+v` or `%#v` never shows a card number or verification
+  value: `CreditCard.Number` and the recache verification value print as `[scrubbed]`, and
+  optional fields such as `ReplacementCardNumber` print as pointers. The fields and
+  `json.Marshal` keep the real values, so read and store `ReplacementCardNumber` in code;
+  logging a model's JSON writes the values.
 - Calls made directly against the generated core (`…/languages/go/core`)
   return the generator's `GenericOpenAPIError`, whose `Error()` string can
   embed response-body content (and `.Body()` returns it raw). Response bodies

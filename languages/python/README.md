@@ -192,6 +192,12 @@ Synthetic data only — no real PAN/CVV/PII ever appears in the mock.
   (the API key is also absent from every error message).
 - `wire_trace_hook`: a request/response observer for Enablement escalations —
   payloads arrive already scrubbed by the runtime's central allowlist scrubber.
+- Printing a model leaves card numbers and verification values out of `repr()` and
+  `str()`, and `to_str()` shows `[scrubbed]` in their place, including
+  `replacement_card_number` on a charge or authorize response, at every depth. The
+  attributes, `model_dump()`, `to_dict()` and `to_json()` keep the real values, so read
+  and store `replacement_card_number` in code; logging a model's dump or JSON writes the
+  values.
 - Every response and every typed error carries the `X-Correlation-ID`; quote it in
   support tickets to join RAP-core telemetry directly.
 

@@ -238,6 +238,56 @@ final class LogCaptureTest extends TestCase
         self::assertStringContainsString('mtx-synthetic-1', (string) $trace->scrubbedRequestBody);
     }
 
+    public function testReplacementCardNumberInAResponseIsReturnedButNeverLoggedOrTraced(): void
+    {
+        // ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 7: a charge response that
+        // carries the full replacement card number (spec 2.22.0 and later). The caller reads
+        // the value; the debug payload and the wire trace print it only as [scrubbed].
+        // Synthetic value.
+        $replacement = '1078107910781079';
+        $body = json_decode(SyntheticData::transaction(1), true, 512, JSON_THROW_ON_ERROR);
+        $body['paymentMethod'] = [
+            'paymentMethodId' => 'pm-synthetic-1',
+            'lastFourDigits' => '1079',
+            'cardReplaced' => true,
+            'replacementCardNumber' => $replacement,
+        ];
+
+        $logger = new CollectingLogger();
+        /** @var list<RapWireTrace> $traces */
+        $traces = [];
+        $mock = new RapMockTransport();
+        $mock->charge()->returns(200, json_encode($body, JSON_THROW_ON_ERROR));
+
+        $transaction = TestClients::withMock(
+            $mock,
+            logger: $logger,
+            wireTraceHook: function (RapWireTrace $trace) use (&$traces): void {
+                $traces[] = $trace;
+            },
+        )->charge(self::cardChargeRequest());
+
+        self::assertSame($replacement, $transaction->getPaymentMethod()->getReplacementCardNumber());
+
+        $debug = $logger->atLevel('debug');
+        self::assertNotEmpty($debug);
+        self::assertCount(1, $traces);
+        foreach ([(string) $debug[0]['context']['response'], (string) $traces[0]->scrubbedResponseBody] as $scrubbed) {
+            $decoded = json_decode($scrubbed, true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame('[scrubbed]', $decoded['paymentMethod']['replacementCardNumber']);
+            // An allowlisted identifier beside it still prints.
+            self::assertSame(SyntheticData::DEFAULT_TRANSACTION_ID, $decoded['transactionId']);
+        }
+
+        $haystack = implode("\n", [
+            $logger->flattened(),
+            (string) $traces[0]->scrubbedRequestBody,
+            (string) $traces[0]->scrubbedResponseBody,
+        ]);
+        self::assertStringNotContainsString($replacement, $haystack);
+        self::assertStringNotContainsString(substr($replacement, 0, 7), $haystack);
+    }
+
     public function testWireTraceHookExceptionsAreSwallowed(): void
     {
         $mock = new RapMockTransport();

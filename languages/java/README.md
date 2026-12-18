@@ -229,6 +229,10 @@ hatch. The mock asserts the SDK User-Agent leads every request.
   RAP-core telemetry.
 - A `wireTraceHook` receives scrubbed request/response observations for Enablement
   escalations; it never sees raw material.
+- A model's `toString()` shows `[scrubbed]` in place of a card number or verification value,
+  including `replacementCardNumber` on a charge or authorize response, at every depth. The
+  getters and the JSON keep the real values, so read and store `replacementCardNumber` in
+  code; logging a model's JSON writes the values.
 
 ## Design guarantees
 

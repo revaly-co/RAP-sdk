@@ -1,0 +1,38 @@
+# SC-1078 — Re-pin to spec v2.25.0 with model text-form redaction
+
+**Branch:** `features/SC-1078-repin-spec-v2.25.0` · **Started:** 2026-12-18 · **Decides nothing new:**
+implements the ADR-SDK-020 amendment of 2026-12-10 (OQ-20), accepted 2026-12-12 by the review and
+merge of PR #136, whose decision 6 requires the re-pin, the regeneration, the redaction and its
+tests in one pull request.
+
+## Plan status
+
+| Phase | Status | Evidence |
+| --- | --- | --- |
+| Re-pin `spec/pin.yaml`, `.sha256`, `provenance.json` to `spec/v2.25.0+cb8b7d1` | Done | `spec/README.md` verify recipe: all four commands pass, pin sha matches |
+| Regenerate the six cores | Done | only `PaymentMethodResponse`, `RefundRequest`, `RtnDataAdditionalTransactionData` and `RtnDataPartnerRiskData` change beyond the version lines; no file added or removed; `go.mod` unchanged |
+| Redaction mechanisms (decision 4) | Done | `.NET`, Java, Go and Python `repr` steps in `pipeline/generate.sh`; PHP, Python `to_str()` and TypeScript template fork edits; one list, `CARD_FIELDS`, checked against each fork |
+| Decision-7 tests ×6 | Done | .NET 96, Java 116, PHP 142, Python 238, TypeScript 148, Go 71 pass, each with a negative control (redaction removed: text-form tests fail, JSON and log-capture tests pass) |
+| Records | In progress | ADR-SDK-020 and ADR-SDK-023 status and step table, `runtime-tdd.md` §6, configs, READMEs, open-items OQ-20, watchdog checklist, status snapshot |
+| Local stage 1–3, fresh-context review | Pending | |
+
+## Decisions made during implementation
+
+- **Pin v2.25.0, not v2.23.0.** The amendment named v2.23.0+01505ac; by 2026-12-18 v2.24.0
+  (EI-293, `RefundRequest.gatewayFields`) and v2.25.0 (SC-1169, prose: the card vault as the
+  second source of `replacementCardNumber`) had published. Neither adds a card field, so the list
+  in decision 3 is unchanged.
+- **One list.** `CARD_FIELDS` in `pipeline/generate.sh` drives the .NET, Java and Python steps;
+  the PHP, Python and TypeScript forks carry a copy that generation checks.
+- **Go `String()` formats with `%+v`.** `fmt` calls `String()` for `%v` and `%+v` alike, so `%v` of
+  the two models now shows field names; `GoString()` keeps the model's own type name.
+- **PHP `__debugInfo()`** returns the container entries directly, so `var_dump` shows them without
+  the protected-property wrapper.
+
+## Known issues
+
+- **OQ-21 (a):** Python's union wrappers print card fields verbatim in their own `to_str()`
+  (masked values in practice; `replacementCardNumber` is never on these reads). Owner decision.
+- **OQ-21 (b):** a pattern-breaking `replacementCardNumber` fails an approved charge as outcome
+  unknown in Python and PHP; Python chains a `ValidationError` that quotes the value. Owner
+  decision; unlikely given the platform's own pattern.

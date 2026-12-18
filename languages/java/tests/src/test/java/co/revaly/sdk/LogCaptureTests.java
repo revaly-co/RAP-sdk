@@ -10,11 +10,14 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import co.revaly.sdk.core.model.TransactionResponse;
 import co.revaly.sdk.errors.RapCoreException;
 import co.revaly.sdk.logging.RapWireTrace;
 import co.revaly.sdk.testing.RapMockTransport;
+import co.revaly.sdk.testing.SyntheticData;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -153,6 +156,49 @@ class LogCaptureTests {
         assertTrue(trace.getRequestBody().contains("[scrubbed]"));
         assertFalse(trace.getRequestBody().contains(SENSITIVE_DESCRIPTION));
         assertTrue(trace.getRequestBody().contains(TestClient.MTX));
+    }
+
+    @Test
+    void replacementCardNumberIsScrubbedInDebugLogAndWireTrace() throws Exception {
+        // Spec v2.22.0+ returns the full replacement card number on a charge response
+        // (ADR-SDK-020 amendment of 2026-12-10): it is not on the scrubber's allowlist, so the
+        // debug payload line and the wire-trace hook print [scrubbed]. Synthetic value only.
+        String replacementCardNumber = "1078107910781079";
+        String body =
+                SyntheticData.transaction(1, TestClient.MTX)
+                        .replaceFirst(
+                                "\\}$",
+                                ",\"paymentMethod\":{\"replacementCardNumber\":\""
+                                        + replacementCardNumber
+                                        + "\",\"cardReplaced\":true}}");
+        try (CapturedLogs logs = new CapturedLogs(Level.DEBUG)) {
+            List<RapWireTrace> traces = new ArrayList<>();
+            RapMockTransport mock = new RapMockTransport();
+            mock.charge().returns(200, body, Map.of("X-Correlation-ID", "mock-corr-1"));
+            RapClient client =
+                    RapClient.builder()
+                            .apiKey(TestClient.API_KEY)
+                            .baseUrl("https://sandbox.synthetic.test")
+                            .wireTraceHook(traces::add)
+                            .transport(mock)
+                            .build();
+
+            TransactionResponse response = client.charge(TestClient.paymentRequest());
+
+            assertEquals(
+                    replacementCardNumber,
+                    response.getPaymentMethod().getReplacementCardNumber(),
+                    "the caller still reads the value");
+            String all = logs.all();
+            assertTrue(all.contains("rap.request payload"), "debug adds the payload line");
+            assertTrue(all.contains("\"replacementCardNumber\":\"[scrubbed]\""), all);
+            assertFalse(all.contains(replacementCardNumber), "debug log never prints it");
+            assertEquals(1, traces.size());
+            String traced = traces.get(0).getResponseBody();
+            assertNotNull(traced);
+            assertTrue(traced.contains("\"replacementCardNumber\":\"[scrubbed]\""), traced);
+            assertFalse(traced.contains(replacementCardNumber), "wire trace never prints it");
+        }
     }
 
     @Test

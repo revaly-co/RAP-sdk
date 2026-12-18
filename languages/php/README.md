@@ -202,6 +202,11 @@ escapes (`returns()`, `throwsIo()`).
   support tickets; it joins your request directly to platform telemetry.
 - `wireTraceHook` receives a scrubbed request/response observer (`RapWireTrace`) for
   escalations; observer exceptions are swallowed.
+- A model's string cast, `var_dump()` and `print_r()` show `[scrubbed]` in place of a card
+  number or verification value, including `replacementCardNumber` on a charge or authorize
+  response, at every depth. The getters, `jsonSerialize()` and `json_encode()` keep the real
+  values, so read and store `replacementCardNumber` in code; `var_export()`, `serialize()`
+  and logging a model's JSON write the values.
 
 ## Design guarantees
 

@@ -5,8 +5,8 @@ Core transaction signals supplied by the request producer. Transaction-routing f
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**ProviderAuthDecision** | **string** | Authorization decision from the producer. Required for Trusted MID flows. | [optional] 
-**ProviderAuthDecisionCode** | **string** | Provider-specific reason code for the auth decision. Required for Trusted MID flows. | [optional] 
+**ProviderAuthDecision** | **string** | Authorization decision from the producer. This is the producer&#39;s own authorization decision, not the fraud prevention platform&#39;s evaluation, which goes in partnerRiskData.transactionRiskScore. | [optional] 
+**ProviderAuthDecisionCode** | **string** | Provider-specific reason code for the auth decision. | [optional] 
 **PaymentRail** | **string** | Payment routing rail. | [optional] 
 **PosEntryMode** | **string** | Credential capture method at the point of sale. | [optional] 
 **RetrievalReferenceNumber** | **string** | Transaction retrieval reference number. | [optional] 

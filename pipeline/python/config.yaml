@@ -11,6 +11,9 @@
 # generator upgrade — upgrades are ADR-SDK-023 revisions):
 #   templates/partial_header.mustache  — generated-code banner (ADR-SDK-016)
 #   templates/model_generic.mustache   — the enum open-vocabulary override above
+#     and, since 2026-12-18 (SC-1078, ADR-SDK-020 amendment of 2026-12-10), to_str()
+#     printing the dumped tree with the value of each card field replaced by [scrubbed]
+#     at every depth (_CARD_FIELDS, checked against CARD_FIELDS in generate.sh)
 #   pipeline/generate.sh post-generation step (python only, 2026-11-05, SC-886,
 #     ADR-SDK-034) — removes `max_length=N` from the model field annotations under
 #     revaly_sdk_core/models/ so the SDK never refuses a request (or a response) for a
@@ -37,6 +40,14 @@
 #     at every re-pin, check that each file the glob matches is RtnData or one of the
 #     models nested in it, and the reverse: that every model nested under RtnData is
 #     named rtn_data*, because a nested model named otherwise would keep its checks.
+#   pipeline/generate.sh repr step (python, 2026-12-18, SC-1078, ADR-SDK-020 amendment of
+#     2026-12-10) — in the six models/*.py files that CARD_FIELDS names, adds
+#     `repr=False` to each card field's Field(...), so pydantic's repr() and str() leave
+#     the field out; model_dump(), to_dict() and to_json() are untouched. A step for the
+#     SC-886 reason (a template cannot reach one field's declaration). It runs inside the
+#     pinned image and fails generation if a file or field is missing, if a listed field
+#     lacks repr=False afterwards, if any other field gains it, or if a file's line count
+#     moves. Re-check on any generator upgrade.
 #   templates/pyproject.mustache, requirements.mustache, setup.mustache — forked
 #     2026-07-15 solely to bump dependency floors flagged by Dependabot: urllib3
 #     >= 2.7.0 (GHSA-mf9v-mfxr-j63j, GHSA-qccp-gfcp-xxvc — high) in all three, and the

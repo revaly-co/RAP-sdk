@@ -2,7 +2,7 @@
 
 Revaly
 
-- API version: 2.21.0
+- API version: 2.25.0
 
 - Generator version: 7.23.0
 

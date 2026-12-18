@@ -189,6 +189,7 @@ jobs:
           - [ ] Pipeline stages 1–3 green on the PR (stage 1 re-verifies checksums; stage 2 fails unless committed cores are byte-identical)
           - [ ] If the merchant-facing request/response surface changed: sweep the six quickstart READMEs (runtime-tdd.md §9)
           - [ ] If the release notes mention new error codes, transaction types, or reconcile verdicts: confirm open-string / default-branch handling per failover-contract.md §2/§5 — never introduce a closed enum
+          - [ ] If the new spec adds a field that carries a card number or a verification value (full or masked): amend ADR-SDK-020 decision 3 (amendment of 2026-12-10) and add it to \`CARD_FIELDS\` in \`pipeline/generate.sh\` and to the PHP, Python and TypeScript model template forks' lists — until then a model's text form prints it verbatim
           - [ ] Resolve or update any spec-gap markers that referenced the old spec (ADRs / open-items entries)
           - [ ] Record the new spec commit SHA for the next per-language release notes (every package version maps to a spec commit — docs/pipeline-and-release.md)
 

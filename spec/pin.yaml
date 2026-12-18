@@ -4,39 +4,38 @@
 # check openapi.bundled.yaml against `sha256` (and the committed .sha256 / provenance.json
 # copies), then re-lint + re-bundle as defense in depth (docs/pipeline-and-release.md §2).
 repo: revaly-co/Backbone
-releaseTag: spec/v2.21.0+66e302b
-specVersion: 2.21.0
-sourceCommit: 66e302b23f3ea0d740bcb10d4efd2e5c6ace566f
+releaseTag: spec/v2.25.0+cb8b7d1
+specVersion: 2.25.0
+sourceCommit: cb8b7d1c02600554b41277f4422e7430651cad88
 assets:
   spec: openapi.bundled.yaml
   checksum: openapi.bundled.yaml.sha256
   provenance: provenance.json
 sha256:
-  openapi.bundled.yaml: c8e8c5a7efee972cca00598a5ca8ca8b420b64e6f85cbf5e9d0031eb6400849d
-pinnedAt: "2026-11-26"
+  openapi.bundled.yaml: 65ec578454828f14103db334a6f6e3a74732688badec836689c1f4eb349994e1
+pinnedAt: "2026-12-18"
 notes: >-
-  Fifteenth pin (was spec/v2.19.0+ec71a82; EI-117). Two platform artifacts in one bump; the bundle
-  differs from v2.19.0 in four changed and seven added lines, and no schema shape changes. (1)
-  v2.20.0+92f2191 (Backbone PR #516): the RtnData description states that every field is an
-  optional signal, that no rtnData value ever refuses the payment that carries it, and that the
-  lengths, formats and value lists describe what the card issuers can use; a value outside them,
-  or of the wrong JSON type, is accepted and RTN trims, converts, shortens or leaves out that one
-  value. `rtnData.customerData.email` maxLength rises from 30 to 256. No SDK refuses a longer
-  string before sending (ADR-SDK-034), so the raised bound changes no SDK behaviour. At
-  this pin, the patterns, value lists and minimums that the spec keeps on rtnData were
-  checked by the cores that generate those checks (ADR-SDK-034 §2); since SC-1018 (the
-  ADR-SDK-034 amendment of 2026-11-26), the Python and PHP cores no longer check them on
-  rtnData and send a value of the right type as given, and the other four cores are
-  unchanged (the amendment's decisions 4 and 6). (2) v2.21.0+66e302b (EI-117, Backbone PRs
-  #509, #515 and #520): prose only. The lookup by merchant transaction ID
-  (`GET /transactions/merchant/{merchantTransactionId}`) returns `gatewayResponsePayload` on its
-  single TransactionResponse when the payload is switched on for the calling API key, for the
-  attempt it returns; the field's description names the lookup. The field already exists on
-  TransactionResponse since v2.18.0, so the generated types are unchanged. The breaking-change
-  gate reports `pass` on both artifacts. No error code, transactionType value set, reconcile
-  verdict or status change, so the failover classification surface is untouched
-  (failover-contract §2). Lint, bundle and contract suite pass on v2.21.0; provenance ciRunId
-  45862195011. v2.20.0+92f2191 is superseded by this pin, not skipped. Prior pin history:
+  Sixteenth pin (was spec/v2.21.0+66e302b; SC-1078). Four platform artifacts in one bump; the
+  bundle differs from v2.21.0 in 37 added and 8 removed lines. (1) v2.22.0+27181a3 (SC-1078,
+  Backbone PR #559): the optional `PaymentMethodResponse.replacementCardNumber`, the full number
+  of the card that replaced the card number the merchant sent (13 to 25 digits), returned only
+  on the charge or authorize response and only for merchants the platform has enabled; the
+  `cardReplaced`, `expiryMonth` and `expiryYear` descriptions name it. It ships with the
+  ADR-SDK-020 amendment of 2026-12-10 (OQ-20, accepted 2026-12-12): in all six SDKs a model's
+  text form prints `[scrubbed]` for card numbers and verification values, with values and JSON
+  unchanged (CARD_FIELDS in pipeline/generate.sh). (2) v2.23.0+01505ac (Backbone PR #571):
+  `rtnData.partnerRiskData.transactionRiskScore` maxLength rises from 10 to 32 and is described
+  as the fraud platform's own evaluation; `providerAuthDecision` and `providerAuthDecisionCode`
+  are no longer described as required for Trusted MID flows. No SDK refuses a longer string
+  before sending (ADR-SDK-034). (3) v2.24.0+d4b2d74 (EI-293, Backbone PR #613): the optional,
+  nullable `RefundRequest.gatewayFields`, a free-form object whose one used field is
+  `adyen.merchantRefundReason`; the platform ignores other fields and values. (4)
+  v2.25.0+cb8b7d1 (SC-1169, Backbone PR #629): prose only, the card vault's Account Updater as
+  the second source of `replacementCardNumber`. The breaking-change gate reports `pass` on all
+  four artifacts. No error code, transactionType value set, reconcile verdict or status change,
+  so the failover classification surface is untouched (failover-contract §2). Lint, bundle and
+  contract suite pass on v2.25.0; provenance ciRunId 50313788560. v2.22.0, v2.23.0 and v2.24.0
+  are superseded by this pin, not skipped. Prior pin history:
   v2.1.2+9af661b (first pin, int64 maximum fix) -> v2.1.3+e75c71a (orphan PaymentMethodRequest dropped) ->
   v2.2.0+1e59620 (additive statementDescriptor, STR-108) -> v2.2.1+c4000e9 (X-Correlation-ID
   response header documented) -> v2.3.0+80cc897 (validation reality matches the published
@@ -64,4 +63,7 @@ notes: >-
   blocks; released 2026-11-23 as v0.10.0, PHP v0.11.0) -> v2.19.0+ec71a82 (SC-409, the
   listTransactions item `oneOf` of TransactionListItem and TransactionListPaymentMethodItem, emitted as
   ListTransactions200ResponseInner in all six cores; CreatePaymentMethodRequest.paymentMethod and
-  NotifyResponse.success required; released 2026-11-25 as v0.11.0, PHP v0.12.0).
+  NotifyResponse.success required; released 2026-11-25 as v0.11.0, PHP v0.12.0) -> v2.21.0+66e302b (EI-117, two artifacts v2.20.0 and
+  v2.21.0: the RtnData description states that no rtnData value refuses a payment, and
+  `rtnData.customerData.email` maxLength rises from 30 to 256; the merchant-transaction-id lookup
+  returns `gatewayResponsePayload`, prose only; released 2026-11-26 as v0.11.1, PHP v0.12.1).

@@ -131,6 +131,44 @@ describe('wire-trace hook (runtime-tdd §6)', () => {
         expect(trace.scrubbedResponseBody).toContain('transactionId');
     });
 
+    test('a response carrying replacementCardNumber: debug log and wire trace print [scrubbed]', async () => {
+        // ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 7: the full replacement
+        // card number a charge response can return is outside the scrubber's allowlist,
+        // so the SDK's own logs and traces already hide it. Synthetic number only.
+        const replacementCardNumber = '1078107910781079';
+        const traces: RapWireTrace[] = [];
+        const logger = new CollectingLogger();
+        const mock = new RapMockTransport();
+        mock.charge().returns(
+            200,
+            JSON.stringify({
+                transactionId: 'txn-synthetic-1',
+                transactionStatus: 1,
+                merchantTransactionId: 'mtx-synthetic-1',
+                transactionType: 'charge',
+                currency: 'USD',
+                amount: 1999,
+                paymentMethod: { paymentMethodId: 'pm-synthetic-1', cardReplaced: true, replacementCardNumber },
+            }),
+        );
+
+        const response = await mockedClient(mock, { logger, wireTraceHook: (trace) => traces.push(trace) }).charge(
+            syntheticCardPayment(),
+        );
+
+        // The caller still reads the value in code.
+        expect(response.paymentMethod?.replacementCardNumber).toBe(replacementCardNumber);
+        const debug = logger.ofLevel('debug').map((line) => JSON.stringify(line.context)).join('\n');
+        expect(debug).toContain('replacementCardNumber');
+        expect(debug).toContain('[scrubbed]');
+        expect(logger.all()).not.toContain(replacementCardNumber);
+        expect(traces).toHaveLength(1);
+        const responseTrace = traces[0].scrubbedResponseBody ?? '';
+        expect(responseTrace).toContain('replacementCardNumber');
+        expect(responseTrace).toContain('[scrubbed]');
+        expect(JSON.stringify(traces)).not.toContain(replacementCardNumber);
+    });
+
     test('reconcile traces are scrubbed the same way', async () => {
         const traces: RapWireTrace[] = [];
         const mock = new RapMockTransport();
