@@ -315,6 +315,70 @@ public class ModelSerializationTests
     }
 
     [Fact]
+    public void Text_form_of_a_payment_method_write_response_prints_scrubbed_for_the_masked_card_fields()
+    {
+        // PaymentMethodWriteResponse is a top-level response (create/update payment method):
+        // no model nests it, so its own ToString() is the text form.
+        var response = new PaymentMethodWriteResponse(
+            paymentMethodId: new Option<string?>("pm-1"),
+            creditCardNumber: new Option<string?>(MaskedCardNumber),
+            cvv: new Option<string?>(MaskedCvv),
+            lastFourDigits: new Option<string?>("4242"));
+
+        Assert.Equal(MaskedCardNumber, response.CreditCardNumber);
+        Assert.Equal(MaskedCvv, response.Cvv);
+        var text = response.ToString();
+        AssertScrubbed(text, "CreditCardNumber", MaskedCardNumber);
+        AssertScrubbed(text, "Cvv", MaskedCvv);
+        Assert.Contains("  PaymentMethodId: pm-1\n", text, StringComparison.Ordinal);
+        Assert.Contains("  LastFourDigits: 4242\n", text, StringComparison.Ordinal);
+
+        var nullOption = new Option<string?>(null);
+        foreach (var unset in new[]
+                 {
+                     new PaymentMethodWriteResponse().ToString(),
+                     new PaymentMethodWriteResponse(creditCardNumber: nullOption, cvv: nullOption).ToString(),
+                 })
+        {
+            Assert.Contains("  CreditCardNumber: \n", unset, StringComparison.Ordinal);
+            Assert.Contains("  Cvv: \n", unset, StringComparison.Ordinal);
+            Assert.DoesNotContain(RapScrubber.Scrubbed, unset, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Text_form_of_a_transaction_list_payment_method_prints_scrubbed_for_the_masked_card_number()
+    {
+        var row = PaymentMethodRow.Replace(
+            "\"paymentMethodId\":\"pm-1\",",
+            "\"paymentMethodId\":\"pm-1\",\"creditCardNumber\":\"" + MaskedCardNumber + "\",",
+            StringComparison.Ordinal);
+        var item = Assert.IsType<TransactionListPaymentMethodItem>(
+            Assert.Single(await ListTransactionsAsync(row)).TransactionListPaymentMethodItem);
+        var paymentMethod = Assert.IsType<TransactionListPaymentMethod>(item.Transaction.PaymentMethod);
+
+        Assert.Equal(MaskedCardNumber, paymentMethod.CreditCardNumber);
+        // On its own, and nested: TransactionListPaymentMethodItem -> transaction -> paymentMethod.
+        foreach (var text in new[] { paymentMethod.ToString(), item.Transaction.ToString(), item.ToString() })
+        {
+            AssertScrubbed(text, "CreditCardNumber", MaskedCardNumber);
+            Assert.Contains("  LastFourDigits: 1111\n", text, StringComparison.Ordinal);
+        }
+
+        var nullOption = new Option<string?>(null);
+        foreach (var unset in new[]
+                 {
+                     new TransactionListPaymentMethod().ToString(),
+                     new TransactionListPaymentMethod(creditCardNumber: nullOption).ToString(),
+                     Assert.Single(await ListTransactionsAsync(PaymentMethodRow)).TransactionListPaymentMethodItem!.ToString(),
+                 })
+        {
+            Assert.Contains("  CreditCardNumber: \n", unset, StringComparison.Ordinal);
+            Assert.DoesNotContain(RapScrubber.Scrubbed, unset, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Json_form_keeps_every_card_field_value_and_round_trips_it()
     {
         var options = CoreJsonOptions();

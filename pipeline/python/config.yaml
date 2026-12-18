@@ -48,6 +48,14 @@
 #     pinned image and fails generation if a file or field is missing, if a listed field
 #     lacks repr=False afterwards, if any other field gains it, or if a file's line count
 #     moves. Re-check on any generator upgrade.
+#     Second part, the wrapper step: every models/*.py whose to_str() still returns the
+#     unaliased pprint.pformat(self.model_dump()) (the stock anyOf template's lookup
+#     wrappers) gets that line changed to pass the dump through _scrub_card_fields(), and
+#     the helper with its card-field list (JSON and snake_case names) appended. Fails if no
+#     file matches, if an import it needs is missing, or if an unredacted wrapper to_str()
+#     survives anywhere in models/.
+#   templates/model_oneof.mustache — also edited 2026-12-18 (SC-1078): the wrapper's to_str()
+#     prints the dump through _scrub_card_fields(); its list is checked against CARD_FIELDS.
 #   templates/pyproject.mustache, requirements.mustache, setup.mustache — forked
 #     2026-07-15 solely to bump dependency floors flagged by Dependabot: urllib3
 #     >= 2.7.0 (GHSA-mf9v-mfxr-j63j, GHSA-qccp-gfcp-xxvc — high) in all three, and the

@@ -433,7 +433,70 @@ PERL
     [ "$N" = "$PY_COUNT" ] || die "the SC-1078 step wrote repr=False $N times in the redacted Python models, expected $PY_COUNT (one per card field)."
     N=$(cat -- "${PY_FILES[@]}" | wc -l | tr -d ' ')
     [ "$N" = "$PY_LINES" ] || die "the SC-1078 step changed the line count of the redacted Python models from $PY_LINES to $N: it removed or added lines."
-    check_card_field_list "$PY_MODELS/credit_card.py" "$PY_MODELS/payment_method_response.py"
+    # ADR-SDK-020 amendment of 2026-12-10 (SC-1078), decision 4, union wrappers: a wrapper
+    # prints its own to_str(), pprint.pformat(self.model_dump()), which dumps the wrapped
+    # model under python field names. The oneOf fork (model_oneof.mustache) prints it
+    # through its own _scrub_card_fields(); the transaction-lookup wrappers come from the
+    # stock anyOf template, which no fork covers, so this step edits them: every
+    # models/*.py whose to_str() still returns the unaliased dump gets that line changed to
+    # pass the dump through _scrub_card_fields(), and a module-level _CARD_FIELDS list
+    # (CARD_FIELDS), _CARD_FIELD_KEYS (each name and its snake_case form) and
+    # _scrub_card_fields() appended. Inside the pinned image. Generation fails if no file
+    # matches (the premise changed), if a target lacks `import re` or `import pprint`, if an
+    # unredacted wrapper to_str() survives anywhere in models/, or if a target's line count
+    # is not the old count plus the appended block.
+    mapfile -t PY_WRAPPERS < <(grep -l -E '^        return pprint\.pformat\(self\.model_dump\(\)\)$' "$PY_MODELS"/*.py || true)
+    [ "${#PY_WRAPPERS[@]}" -gt 0 ] || die "no model in $PY_MODELS has the stock anyOf to_str() the SC-1078 wrapper step edits: the generator or the spec changed; re-check the step (ADR-SDK-020 amendment)."
+    PY_WRAPPER_BLOCK=$(printf '%s\n' \
+      "" \
+      "" \
+      "# ADR-SDK-020 amendment of 2026-12-10 (SC-1078): appended by the post-generation step in" \
+      "# pipeline/generate.sh. to_str() replaces the value of each card field (CARD_FIELDS) by" \
+      "# [scrubbed] at every depth; the wrapper's model_dump() keys the wrapped model by python" \
+      "# field name, so the snake_case form of each name is matched too." \
+      "_CARD_FIELDS = frozenset([$CARD_FIELD_NAMES_LITERAL])" \
+      "_CARD_FIELD_KEYS = _CARD_FIELDS | frozenset(re.sub(r\"(?<!^)(?=[A-Z])\", \"_\", name).lower() for name in _CARD_FIELDS)" \
+      "" \
+      "" \
+      "def _scrub_card_fields(value: object) -> object:" \
+      "    \"\"\"Copies a dumped wrapper tree with the value of each card field that holds one" \
+      "    replaced by [scrubbed], at every depth.\"\"\"" \
+      "    if isinstance(value, dict):" \
+      "        return {" \
+      "            key: \"[scrubbed]\" if key in _CARD_FIELD_KEYS and item is not None else _scrub_card_fields(item)" \
+      "            for key, item in value.items()" \
+      "        }" \
+      "    if isinstance(value, (list, tuple)):" \
+      "        return [_scrub_card_fields(item) for item in value]" \
+      "    return value")
+    PY_WRAPPER_BLOCK_LINES=$(printf '%s\n' "$PY_WRAPPER_BLOCK" | wc -l | tr -d ' ')
+    for F in "${PY_WRAPPERS[@]}"; do
+      for IMP in re pprint; do
+        N=$(count_matches "^import $IMP( |$)" "$F")
+        [ "$N" -ge 1 ] || die "$F does not import $IMP at module level: the SC-1078 wrapper step's appended code would fail (ADR-SDK-020 amendment)."
+      done
+      N=$(count_matches '^        return pprint\.pformat\(self\.model_dump\(\)\)$' "$F")
+      [ "$N" = "1" ] || die "$F has $N unaliased to_str() returns, expected 1: the SC-1078 wrapper step cannot edit it."
+      fail_if_found '^_CARD_FIELDS = |^def _scrub_card_fields\(' "$F already defines the SC-1078 wrapper helpers (lines above): the step would duplicate them." "$F"
+      L0=$(wc -l < "$F" | tr -d ' ')
+      # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+      docker run --rm -i $DOCKER_USER --entrypoint perl \
+        -v "$HOST_REPO:/local" -w /local \
+        "$IMAGE_REF" -0777 -i -p - "$F" <<'PERL'
+s/^        return pprint\.pformat\(self\.model_dump\(\)\)$/        return pprint.pformat(_scrub_card_fields(self.model_dump()))/m;
+PERL
+      # shellcheck disable=SC2086  # DOCKER_USER intentionally word-splits
+      printf '%s\n' "$PY_WRAPPER_BLOCK" | docker run --rm -i $DOCKER_USER --entrypoint sh \
+        -v "$HOST_REPO:/local" -w /local \
+        "$IMAGE_REF" -c "cat >> '/local/$F'"
+      N=$(wc -l < "$F" | tr -d ' ')
+      [ "$N" = "$((L0 + PY_WRAPPER_BLOCK_LINES))" ] || die "$F has $N lines after the SC-1078 wrapper step, expected $((L0 + PY_WRAPPER_BLOCK_LINES)): the step removed or added other lines."
+      check_card_field_list "$F"
+    done
+    fail_if_found '^        return pprint\.pformat\(self\.model_dump\(\)\)$' \
+      "an unredacted wrapper to_str() survived in $PY_MODELS (lines above): extend the SC-1078 wrapper step (ADR-SDK-020 amendment)." \
+      "$PY_MODELS"/*.py
+    check_card_field_list "$PY_MODELS/credit_card.py" "$PY_MODELS/payment_method_response.py" "$PY_MODELS/list_transactions200_response_inner.py"
   fi
   if [ "$LANG_ID" = "typescript" ]; then
     # ADR-SDK-020 amendment of 2026-12-10 (SC-1078): the modelGeneric.mustache fork's
@@ -455,7 +518,30 @@ PERL
     # PaymentMethodRecacheRequest holds its payment method, and that its card, by value,
     # and fmt finds only value-receiver methods on a field held by value. Values, getters
     # and MarshalJSON are untouched. Generation fails if a file, its _<Model> type or the
-    # plain string field is missing, or if either method already exists.
+    # plain string field is missing, or if either method already exists. It also checks the
+    # premise for every CARD_FIELDS entry: each listed field must be a *string or
+    # NullableString (printed as a pointer), or one of the two plain strings this step
+    # redacts; any other type, or a listed field that became a plain string, fails generation
+    # and needs an ADR-SDK-020 amendment, so a card value can never start printing silently.
+    GO_REDACTED=" CreditCard.Number PaymentMethodRecacheRequestPaymentMethodCreditCard.VerificationValue "
+    for ENTRY in $CARD_FIELDS; do
+      MODEL="${ENTRY%%:*}"; F="$OUT_DIR/model_$(snake_case "$MODEL").go"
+      [ -f "$F" ] || die "$F not found: a CARD_FIELDS model was renamed or removed; amend ADR-SDK-020 decision 3 and CARD_FIELDS."
+      for NAME in $(tr ',' ' ' <<< "${ENTRY#*:}"); do
+        GF="${NAME^}"
+        TYPES=$(grep -E "^	$GF [^ ]+ \`json:\"$NAME[,\"]" "$F" | awk '{print $2}' || true)
+        [ "$(printf '%s\n' "$TYPES" | grep -c .)" = "1" ] || die "$F declares the card field $GF (json $NAME) $(printf '%s\n' "$TYPES" | grep -c .) times, expected 1: the SC-1078 step cannot check its type (ADR-SDK-020 amendment)."
+        case "$TYPES" in
+          '*string'|NullableString) ;;
+          string)
+            case "$GO_REDACTED" in
+              *" $MODEL.$GF "*) ;;
+              *) die "$F: the card field $GF is now a plain string, which %v, %+v and %#v print in full; the SC-1078 step only redacts$GO_REDACTED(amend ADR-SDK-020 decision 4 and extend the step)." ;;
+            esac ;;
+          *) die "$F: the card field $GF has type $TYPES, which the SC-1078 step does not handle (ADR-SDK-020 amendment decision 4)." ;;
+        esac
+      done
+    done
     for ENTRY in CreditCard:Number:model_credit_card.go \
                  PaymentMethodRecacheRequestPaymentMethodCreditCard:VerificationValue:model_payment_method_recache_request_payment_method_credit_card.go; do
       IFS=: read -r MODEL FIELD FILE <<< "$ENTRY"

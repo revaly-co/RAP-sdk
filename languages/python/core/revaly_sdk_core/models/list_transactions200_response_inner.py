@@ -19,6 +19,7 @@
 from __future__ import annotations
 import json
 import pprint
+import re
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError, field_validator
 from typing import Any, List, Optional
 from revaly_sdk_core.models.transaction_list_item import TransactionListItem
@@ -28,6 +29,26 @@ from typing import Union, List, Set, Optional, Dict
 from typing_extensions import Literal, Self
 
 LISTTRANSACTIONS200RESPONSEINNER_ONE_OF_SCHEMAS = ["TransactionListItem", "TransactionListPaymentMethodItem"]
+
+# The JSON names of the card fields whose value to_str() replaces by [scrubbed]
+# (ADR-SDK-020 amendment of 2026-12-10, decision 3; CARD_FIELDS in pipeline/generate.sh).
+# The wrapper's model_dump() keys the wrapped model by python field name, so the snake_case
+# form of each name is matched too.
+_CARD_FIELDS = frozenset(['number', 'cardVerificationCode', 'verificationValue', 'fullPan', 'creditCardNumber', 'replacementCardNumber', 'cvv'])
+_CARD_FIELD_KEYS = _CARD_FIELDS | frozenset(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower() for name in _CARD_FIELDS)
+
+
+def _scrub_card_fields(value: object) -> object:
+    """Copies a dumped wrapper tree with the value of each card field that holds one
+    replaced by [scrubbed], at every depth."""
+    if isinstance(value, dict):
+        return {
+            key: "[scrubbed]" if key in _CARD_FIELD_KEYS and item is not None else _scrub_card_fields(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_scrub_card_fields(item) for item in value]
+    return value
 
 
 # RAP fork helpers (ADR-SDK-023 maintained surface): oneOf discrimination for
@@ -223,7 +244,8 @@ class ListTransactions200ResponseInner(BaseModel):
             return self.actual_instance
 
     def to_str(self) -> str:
-        """Returns the string representation of the actual instance"""
-        return pprint.pformat(self.model_dump())
+        """Returns the string representation of the actual instance, with the value of each
+        card field replaced by [scrubbed] (ADR-SDK-020 amendment of 2026-12-10)"""
+        return pprint.pformat(_scrub_card_fields(self.model_dump()))
 
 

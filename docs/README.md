@@ -65,18 +65,20 @@ Building *on* the SDK rather than *in* it? The path is shorter:
   by the review and merge of PR #136. In all six SDKs a generated model's text form now prints
   `[scrubbed]` for card numbers and verification values (Python's `repr()` and `str()` leave
   them out), while values, getters and JSON are unchanged. The list is `CARD_FIELDS` in
-  `pipeline/generate.sh`; four post-generation steps (.NET, Java, Go, Python `repr`) and the
-  existing PHP, Python and TypeScript model forks implement it, and generation fails if a fork's
-  copy of the list drifts. The decision-7 tests pass in every language (.NET 96, Java 116, PHP
-  142, Python 238, TypeScript 148, Go 71), and each language's negative control (redaction
-  removed) fails only the text-form tests. The watchdog's re-pin checklist now asks whether a new
-  spec adds a card field.
-- **Measured and open (OQ-21, owner decision before the release that carries this pin):** (a)
-  Python's three union wrappers print card fields verbatim in their own `to_str()`; the spec never
-  returns `replacementCardNumber` on those reads, so in practice that is the masked number and
-  verification value. (b) A `replacementCardNumber` outside the spec pattern fails an approved
-  charge as outcome unknown in Python and PHP, and Python chains an error whose text quotes the
-  value. Details: ADR-SDK-020 § As executed — 2026-12-18.
+  `pipeline/generate.sh`. Five post-generation steps (.NET, Java, Go, Python `repr`, and the
+  Python lookup wrappers' `to_str()`) and the existing PHP, Python and TypeScript model forks
+  implement it. Generation fails if a fork's copy of the list drifts, if an unredacted text-form
+  line survives, or if a Go card field's type stops printing as a pointer. The decision-7 tests
+  cover every listed model and pass in every language (.NET 98, Java 116, PHP 147, Python 252,
+  TypeScript 148, Go 75); each language's negative control (redaction removed) fails only the
+  text-form tests. A fresh-context review found three gaps (the Go type premise, untested models,
+  the Python wrappers), all fixed in this pin. The watchdog's re-pin checklist now asks whether a
+  new spec adds a card field.
+- **Measured and open (OQ-21, owner decision before the release that carries this pin):** a
+  `replacementCardNumber` outside the spec pattern fails an approved charge as outcome unknown in
+  Python and PHP, and Python chains an error whose text quotes the value. Details: ADR-SDK-020
+  § As executed — 2026-12-18. (Review also found that Python's union wrappers printed card fields
+  in their own `to_str()`; that is fixed in this pin under decision 4.)
 - **Release not cut.** The pin adds fields, so the next release is a minor
   (`pipeline-and-release.md` §4): v0.12.0 for .NET, Java, TypeScript, Python and Go, v0.13.0 for
   PHP.

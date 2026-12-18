@@ -1,7 +1,8 @@
-{{! RAP template fork - ADR-SDK-023 maintained surface, documented in pipeline/python/config.yaml. Upstream defect: the stock oneOf wrapper demands exactly one lenient match in from_json and again in the actual_instance validator, but all-optional branch models lenient-match every body, so every valid 200 response raises Multiple matches found. Fork adds a strict top-level-key pass and a recognized-field coverage tiebreak shared by both sites, so additive server-side schema evolution keeps binding; genuinely ambiguous payloads still raise the stock error. Payload field names only are inspected, never values. The validator also moves to mode before so a raw dict is discriminated by the same algorithm instead of being silently union-coerced into the first all-optional branch. Raise upstream at the next generator-pin revision. This comment stays free of braces by rule. }}
+{{! RAP template fork - ADR-SDK-023 maintained surface, documented in pipeline/python/config.yaml. Upstream defect: the stock oneOf wrapper demands exactly one lenient match in from_json and again in the actual_instance validator, but all-optional branch models lenient-match every body, so every valid 200 response raises Multiple matches found. Fork adds a strict top-level-key pass and a recognized-field coverage tiebreak shared by both sites, so additive server-side schema evolution keeps binding; genuinely ambiguous payloads still raise the stock error. Payload field names only are inspected, never values. The validator also moves to mode before so a raw dict is discriminated by the same algorithm instead of being silently union-coerced into the first all-optional branch. Raise upstream at the next generator-pin revision. Second change, 2026-12-18, SC-1078, the ADR-SDK-020 amendment of 2026-12-10: to_str prints the dumped wrapper with the value of each card field replaced by the scrubbed token at every depth, through the module-level _CARD_FIELDS list, which generate.sh checks against CARD_FIELDS, and _scrub_card_fields. This comment stays free of braces by rule. }}
 from __future__ import annotations
 import json
 import pprint
+import re
 {{#vendorExtensions.x-py-other-imports}}
 {{{.}}}
 {{/vendorExtensions.x-py-other-imports}}
@@ -13,6 +14,26 @@ from typing import Union, List, Set, Optional, Dict
 from typing_extensions import Literal, Self
 
 {{#lambda.uppercase}}{{{classname}}}{{/lambda.uppercase}}_ONE_OF_SCHEMAS = [{{#oneOf}}"{{.}}"{{^-last}}, {{/-last}}{{/oneOf}}]
+
+# The JSON names of the card fields whose value to_str() replaces by [scrubbed]
+# (ADR-SDK-020 amendment of 2026-12-10, decision 3; CARD_FIELDS in pipeline/generate.sh).
+# The wrapper's model_dump() keys the wrapped model by python field name, so the snake_case
+# form of each name is matched too.
+_CARD_FIELDS = frozenset(['number', 'cardVerificationCode', 'verificationValue', 'fullPan', 'creditCardNumber', 'replacementCardNumber', 'cvv'])
+_CARD_FIELD_KEYS = _CARD_FIELDS | frozenset(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower() for name in _CARD_FIELDS)
+
+
+def _scrub_card_fields(value: object) -> object:
+    """Copies a dumped wrapper tree with the value of each card field that holds one
+    replaced by [scrubbed], at every depth."""
+    if isinstance(value, dict):
+        return {
+            key: "[scrubbed]" if key in _CARD_FIELD_KEYS and item is not None else _scrub_card_fields(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_scrub_card_fields(item) for item in value]
+    return value
 
 
 # RAP fork helpers (ADR-SDK-023 maintained surface): oneOf discrimination for
@@ -286,8 +307,9 @@ class {{classname}}({{#parent}}{{{.}}}{{/parent}}{{^parent}}BaseModel{{/parent}}
             return self.actual_instance
 
     def to_str(self) -> str:
-        """Returns the string representation of the actual instance"""
-        return pprint.pformat(self.model_dump())
+        """Returns the string representation of the actual instance, with the value of each
+        card field replaced by [scrubbed] (ADR-SDK-020 amendment of 2026-12-10)"""
+        return pprint.pformat(_scrub_card_fields(self.model_dump()))
 
 {{#vendorExtensions.x-py-postponed-model-imports.size}}
 {{#vendorExtensions.x-py-postponed-model-imports}}

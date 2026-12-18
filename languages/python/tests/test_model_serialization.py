@@ -566,3 +566,141 @@ def test_to_str_prints_none_for_an_explicit_null_card_verification_code():
         "expiryMonth": "12",
         "expiryYear": "2030",
     }
+
+
+# ---- union wrappers: to_str() redacts too (ADR-SDK-020 amendment of 2026-12-10, SC-1078) ----
+#
+# The lookup anyOf wrappers and the listTransactions oneOf row print model_dump(), keyed by
+# python field names, so their to_str() matches the JSON names and their snake_case forms.
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def _lookup_body(**payment_method) -> str:
+    body = synthetic_data.transaction_dict(1)
+    body["paymentMethod"] = payment_method
+    return json.dumps(body)
+
+
+WRAPPER_RESPONSE_FIELDS = {
+    "creditCardNumber": MASKED_CARD_NUMBER,
+    "cvv": MASKED_CVV,
+    "replacementCardNumber": REPLACEMENT_CARD_NUMBER,
+}
+
+# (wrapper class, body, {JSON name: value}, branch the body binds)
+WRAPPER_CASES = [
+    pytest.param(
+        GetTransactionById200Response,
+        _lookup_body(lastFourDigits="1079", **WRAPPER_RESPONSE_FIELDS),
+        WRAPPER_RESPONSE_FIELDS,
+        TransactionResponse,
+        id="GetTransactionById200Response",
+    ),
+    pytest.param(
+        GetTransactionByMerchantTransactionId200Response,
+        _lookup_body(lastFourDigits="1079", **WRAPPER_RESPONSE_FIELDS),
+        WRAPPER_RESPONSE_FIELDS,
+        TransactionResponse,
+        id="GetTransactionByMerchantTransactionId200Response",
+    ),
+    pytest.param(
+        ListTransactions200ResponseInner,
+        json.dumps(
+            {
+                **LIST_FLAT_ROW,
+                "paymentMethod": {
+                    "creditCardNumber": MASKED_CARD_NUMBER,
+                    "cvv": MASKED_CVV,
+                    "lastFourDigits": "1079",
+                },
+            }
+        ),
+        {"creditCardNumber": MASKED_CARD_NUMBER, "cvv": MASKED_CVV},
+        TransactionListItem,
+        id="ListTransactions200ResponseInner-flat",
+    ),
+    pytest.param(
+        ListTransactions200ResponseInner,
+        json.dumps(
+            {
+                "transaction": {
+                    **LIST_PAYMENT_METHOD_ROW["transaction"],
+                    "paymentMethod": {
+                        **LIST_PAYMENT_METHOD_ROW["transaction"]["paymentMethod"],
+                        "creditCardNumber": MASKED_CARD_NUMBER,
+                        "lastFourDigits": "1079",
+                    },
+                }
+            }
+        ),
+        {"creditCardNumber": MASKED_CARD_NUMBER},
+        TransactionListPaymentMethodItem,
+        id="ListTransactions200ResponseInner-payment-method",
+    ),
+]
+
+
+def _scrubbed_wrapper_dump(value):
+    """What a wrapper's to_str() must print: model_dump() with each listed field (by JSON
+    name or snake_case name) that holds a value replaced, every other entry as dumped."""
+    names = {"number", "cardVerificationCode", "verificationValue", "fullPan"}
+    names |= {"creditCardNumber", "replacementCardNumber", "cvv"}
+    names |= {_snake(name) for name in names}
+    if isinstance(value, dict):
+        return {
+            key: SCRUBBED if key in names and item is not None else _scrubbed_wrapper_dump(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrubbed_wrapper_dump(item) for item in value]
+    return value
+
+
+@pytest.mark.parametrize("wrapper_cls, body, fields, branch_cls", WRAPPER_CASES)
+def test_wrapper_to_str_prints_scrubbed_in_place_of_card_values(
+    wrapper_cls, body, fields, branch_cls
+):
+    wrapper = wrapper_cls.from_json(body)
+    assert isinstance(wrapper.actual_instance, branch_cls)
+    text = wrapper.to_str()
+    for json_name, value in fields.items():
+        assert value not in text
+        assert f"'{_snake(json_name)}': '{SCRUBBED}'" in text
+    # Every other field prints as it did before the amendment.
+    assert "'last_four_digits': '1079'" in text
+    assert text == pprint.pformat(_scrubbed_wrapper_dump(wrapper.model_dump()))
+
+
+@pytest.mark.parametrize("wrapper_cls, body, fields, branch_cls", WRAPPER_CASES)
+def test_wrapper_repr_and_str_leave_card_fields_out(wrapper_cls, body, fields, branch_cls):
+    wrapper = wrapper_cls.from_json(body)
+    for text in (repr(wrapper), str(wrapper)):
+        for json_name, value in fields.items():
+            assert value not in text
+            assert re.search(rf"\b{_snake(json_name)}=", text) is None
+        assert "last_four_digits='1079'" in text
+
+
+@pytest.mark.parametrize("wrapper_cls, body, fields, branch_cls", WRAPPER_CASES)
+def test_wrapper_json_forms_keep_card_values(wrapper_cls, body, fields, branch_cls):
+    wrapper = wrapper_cls.from_json(body)
+    for text in (wrapper.to_json(), json.dumps(wrapper.to_dict(), default=str)):
+        assert SCRUBBED not in text
+        for value in fields.values():
+            assert json.dumps(value) in text
+
+
+@pytest.mark.parametrize(
+    "wrapper_cls",
+    [GetTransactionById200Response, GetTransactionByMerchantTransactionId200Response],
+)
+def test_wrapper_to_str_prints_none_card_fields_as_today(wrapper_cls):
+    wrapper = wrapper_cls.from_json(_lookup_body(creditCardNumber=None, lastFourDigits="4242"))
+    text = wrapper.to_str()
+    assert SCRUBBED not in text
+    assert text == pprint.pformat(wrapper.model_dump())
+    assert "'credit_card_number': None" in text
+    assert "'last_four_digits': '4242'" in text

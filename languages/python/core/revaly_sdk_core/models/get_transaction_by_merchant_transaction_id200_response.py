@@ -148,6 +148,27 @@ class GetTransactionByMerchantTransactionId200Response(BaseModel):
 
     def to_str(self) -> str:
         """Returns the string representation of the actual instance"""
-        return pprint.pformat(self.model_dump())
+        return pprint.pformat(_scrub_card_fields(self.model_dump()))
 
 
+
+
+# ADR-SDK-020 amendment of 2026-12-10 (SC-1078): appended by the post-generation step in
+# pipeline/generate.sh. to_str() replaces the value of each card field (CARD_FIELDS) by
+# [scrubbed] at every depth; the wrapper's model_dump() keys the wrapped model by python
+# field name, so the snake_case form of each name is matched too.
+_CARD_FIELDS = frozenset(['number', 'cardVerificationCode', 'verificationValue', 'fullPan', 'creditCardNumber', 'replacementCardNumber', 'cvv'])
+_CARD_FIELD_KEYS = _CARD_FIELDS | frozenset(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower() for name in _CARD_FIELDS)
+
+
+def _scrub_card_fields(value: object) -> object:
+    """Copies a dumped wrapper tree with the value of each card field that holds one
+    replaced by [scrubbed], at every depth."""
+    if isinstance(value, dict):
+        return {
+            key: "[scrubbed]" if key in _CARD_FIELD_KEYS and item is not None else _scrub_card_fields(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_scrub_card_fields(item) for item in value]
+    return value

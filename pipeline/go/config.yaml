@@ -53,7 +53,9 @@
 # (*string, NullableString) already print as pointer addresses. A step, not a fork of
 # model.mustache (which would add both methods to every model), as the amendment's stated
 # exception to the ADR-SDK-023 order. It fails generation if a target file, its _<Model> type
-# or the plain string field is missing, or if either method already exists.
+# or the plain string field is missing, or if either method already exists, and it fails if
+# any other CARD_FIELDS field is not a *string or NullableString (a new plain-string card
+# field needs an ADR-SDK-020 amendment and an extended step).
 generatorName: go
 
 additionalProperties:

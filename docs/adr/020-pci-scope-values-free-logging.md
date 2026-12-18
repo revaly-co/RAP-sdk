@@ -297,19 +297,25 @@ Implemented in one pull request with the re-pin (SC-1078), as decision 6 require
   field names; `GoString()` keeps the model's own type name. PHP's `__debugInfo()` returns the
   container entries directly, so `var_dump` shows them without the protected-property wrapper.
   TypeScript's method is attached by a helper emitted in each model file.
-- **Tests**, per decision 7, with a negative control in every language: on a copy with the
+- **Tests**, per decision 7, for every model in the list, with a negative control in every language: on a copy with the
   redaction removed, the text-form tests fail and the JSON and log-capture tests pass. Suite
-  totals on this branch: .NET 96, Java 116, PHP 142, Python 238, TypeScript 148, Go 71
+  totals on this branch: .NET 98, Java 116, PHP 147, Python 252, TypeScript 148, Go 75
   (the `tests/` package).
-- **Measured: union wrappers in Python.** The transaction-lookup wrappers
+- **Python union wrappers, found in review.** The transaction-lookup wrappers
   (`GetTransactionById200Response`, `GetTransactionByMerchantTransactionId200Response`, from the
   stock anyOf template) and the list-row wrapper (`ListTransactions200ResponseInner`, from the
   oneOf fork) have their own `to_str()`, `pprint.pformat(self.model_dump())`, which dumps the
-  wrapped model under snake_case keys and prints `credit_card_number`, `cvv` and
-  `replacement_card_number` verbatim. Their `repr()` and `str()` leave the fields out. The spec
-  never returns `replacementCardNumber` on these reads, so what they print in practice is the
-  masked card number and verification value. Decision 4 names no mechanism for these wrappers;
-  closing it is an owner decision (see `../open-items.md`).
+  wrapped model under snake_case keys; before this fix it printed `credit_card_number`, `cvv`
+  and `replacement_card_number` verbatim (`repr()` and `str()` were already clean). Decision 4's
+  rule covers them: the change goes into the existing oneOf fork, and elsewhere it is a
+  post-generation step on the named files. So the oneOf fork's `to_str()` and a step on every
+  model whose `to_str()` still returns the unaliased dump (today the two lookup wrappers) pass
+  the dump through `_scrub_card_fields()`, which matches each listed name and its snake_case
+  form. Generation fails if an unredacted wrapper `to_str()` survives.
+- **Go premise check, found in review.** The Go step reads the type of every `CARD_FIELDS`
+  field and fails generation unless it is `*string` or `NullableString` (printed as a pointer)
+  or one of the two plain strings it redacts, so a listed field that a later spec makes
+  required cannot start printing its value silently.
 - **Measured: pattern checks on responses (the "to watch" consequence).** A
   `replacementCardNumber` outside `^[0-9]{13,25}$`:
   - Python: `from_dict` and `from_json` raise pydantic's `ValidationError`, whose text includes
@@ -320,4 +326,4 @@ Implemented in one pull request with the re-pin (SC-1078), as decision 6 require
     the value; `charge()` turns it into an outcome-unknown error, also without the value.
   - In both, an approved charge carrying such a number fails as outcome unknown instead of
     returning. The platform's own pattern makes this unlikely; any change stays a separate
-    decision.
+    decision (OQ-21 in `../open-items.md`).

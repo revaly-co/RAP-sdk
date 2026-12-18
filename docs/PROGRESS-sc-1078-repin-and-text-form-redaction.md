@@ -12,9 +12,9 @@ tests in one pull request.
 | Re-pin `spec/pin.yaml`, `.sha256`, `provenance.json` to `spec/v2.25.0+cb8b7d1` | Done | `spec/README.md` verify recipe: all four commands pass, pin sha matches |
 | Regenerate the six cores | Done | only `PaymentMethodResponse`, `RefundRequest`, `RtnDataAdditionalTransactionData` and `RtnDataPartnerRiskData` change beyond the version lines; no file added or removed; `go.mod` unchanged |
 | Redaction mechanisms (decision 4) | Done | `.NET`, Java, Go and Python `repr` steps in `pipeline/generate.sh`; PHP, Python `to_str()` and TypeScript template fork edits; one list, `CARD_FIELDS`, checked against each fork |
-| Decision-7 tests ×6 | Done | .NET 96, Java 116, PHP 142, Python 238, TypeScript 148, Go 71 pass, each with a negative control (redaction removed: text-form tests fail, JSON and log-capture tests pass) |
-| Records | In progress | ADR-SDK-020 and ADR-SDK-023 status and step table, `runtime-tdd.md` §6, configs, READMEs, open-items OQ-20, watchdog checklist, status snapshot |
-| Local stage 1–3, fresh-context review | Pending | |
+| Decision-7 tests ×6 | Done | .NET 98, Java 116, PHP 147, Python 252, TypeScript 148, Go 75 pass, each with a negative control (redaction removed: text-form tests fail, JSON and log-capture tests pass) |
+| Records | Done | ADR-SDK-020 and ADR-SDK-023 status and step table, `runtime-tdd.md` §6, configs, READMEs, open-items OQ-20, watchdog checklist, status snapshot |
+| Local stage 1–3, fresh-context review | Done | two full regenerations byte-identical (863 core files); all six suites green on the final tree from local runs (Java and PHP in containers, spotless on an LF copy); review REQUEST_CHANGES with three findings, all fixed in the second commit |
 
 ## Decisions made during implementation
 
@@ -29,10 +29,18 @@ tests in one pull request.
 - **PHP `__debugInfo()`** returns the container entries directly, so `var_dump` shows them without
   the protected-property wrapper.
 
+## Review (fresh-context Code Reviewer, 2026-12-18): REQUEST_CHANGES, three findings, all fixed
+
+1. The Go step did not check the type of the other listed fields: it now fails generation unless
+   each is `*string`, `NullableString` or one of the two redacted plain strings (negative-tested
+   on a copy with `FullPan` made a plain string).
+2. Tests missed `PaymentMethodWriteResponse` and `TransactionListPaymentMethod` (.NET, Go, PHP)
+   and `RtnDataAdditionalTransactionData` (Go): added.
+3. Python's union wrappers printed card fields in their own `to_str()`: decision 4 covers them,
+   so the oneOf fork and a step on the stock anyOf wrappers now scrub them.
+
 ## Known issues
 
-- **OQ-21 (a):** Python's union wrappers print card fields verbatim in their own `to_str()`
-  (masked values in practice; `replacementCardNumber` is never on these reads). Owner decision.
-- **OQ-21 (b):** a pattern-breaking `replacementCardNumber` fails an approved charge as outcome
+- **OQ-21:** a pattern-breaking `replacementCardNumber` fails an approved charge as outcome
   unknown in Python and PHP; Python chains a `ValidationError` that quotes the value. Owner
   decision; unlikely given the platform's own pattern.

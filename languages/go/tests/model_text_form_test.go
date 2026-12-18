@@ -10,8 +10,10 @@ package tests
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	revaly "github.com/revaly-co/rap-sdk/languages/go"
 	core "github.com/revaly-co/rap-sdk/languages/go/core"
@@ -208,5 +210,97 @@ func TestJSONFormKeepsCardValues(t *testing.T) {
 	}
 	if got := paymentMethod.GetCvv(); got != textFormMaskedCVV {
 		t.Errorf("round-tripped Cvv = %q, want %q", got, textFormMaskedCVV)
+	}
+}
+
+func TestTextFormRtnDataNeverPrintsFullPan(t *testing.T) {
+	additional := core.NewRtnDataAdditionalTransactionData()
+	additional.SetFullPan(textFormPAN)
+	assertTextForms(t, "RtnDataAdditionalTransactionData", *additional, false, textFormPAN)
+	assertTextForms(t, "*RtnDataAdditionalTransactionData", additional, false, textFormPAN)
+
+	rtnData := core.NewRtnData()
+	rtnData.SetAdditionalTransactionData(*additional)
+	assertTextForms(t, "RtnData", *rtnData, false, textFormPAN)
+	assertTextForms(t, "*RtnData", rtnData, false, textFormPAN)
+
+	request := revaly.NewPaymentRequest(1099, "mock-mtx-text-3")
+	request.SetRtnData(*rtnData)
+	assertTextForms(t, "PaymentRequest", *request, false, textFormPAN)
+	assertTextForms(t, "*PaymentRequest", request, false, textFormPAN)
+}
+
+func TestTextFormPaymentMethodWriteResponseNeverPrintsCardFields(t *testing.T) {
+	write := core.NewPaymentMethodWriteResponse()
+	write.SetCreditCardNumber(textFormMaskedPAN)
+	write.SetCvv(textFormMaskedCVV)
+	assertTextForms(t, "PaymentMethodWriteResponse", *write, false, textFormMaskedPAN, textFormMaskedCVV)
+	assertTextForms(t, "*PaymentMethodWriteResponse", write, false, textFormMaskedPAN, textFormMaskedCVV)
+}
+
+func TestTextFormTransactionListPaymentMethodNeverPrintsCardNumber(t *testing.T) {
+	method := core.NewTransactionListPaymentMethod()
+	method.SetCreditCardNumber(textFormMaskedPAN)
+	assertTextForms(t, "TransactionListPaymentMethod", *method, false, textFormMaskedPAN)
+	assertTextForms(t, "*TransactionListPaymentMethod", method, false, textFormMaskedPAN)
+
+	// The list row: the item holds its transaction by value, the transaction holds the
+	// payment method by pointer, and the listTransactions row wrapper holds the item by
+	// pointer.
+	transaction := core.NewTransactionListPaymentMethodItemTransaction("mock-tx-0001", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 1)
+	transaction.SetPaymentMethod(*method)
+	assertTextForms(t, "TransactionListPaymentMethodItemTransaction", *transaction, false, textFormMaskedPAN)
+	item := core.NewTransactionListPaymentMethodItem(*transaction)
+	assertTextForms(t, "TransactionListPaymentMethodItem", *item, false, textFormMaskedPAN)
+	assertTextForms(t, "*TransactionListPaymentMethodItem", item, false, textFormMaskedPAN)
+	row := core.TransactionListPaymentMethodItemAsListTransactions200ResponseInner(item)
+	assertTextForms(t, "ListTransactions200ResponseInner", row, false, textFormMaskedPAN)
+}
+
+// Every listed card field (ADR-SDK-020 amendment, decision 3) must print as a pointer
+// address in Go, so its Go type must be *string or NullableString, except the two
+// plain-string fields that carry String() and GoString(). A generator or spec change
+// that makes another one a plain string fails here (and in pipeline/generate.sh).
+func TestCardFieldGoTypesPrintAsPointersOrAreRedacted(t *testing.T) {
+	stringPointer := reflect.TypeOf((*string)(nil))
+	nullableString := reflect.TypeOf(core.NullableString{})
+	cases := []struct {
+		model      any
+		field      string
+		redactedBy string // "" means it must be *string or NullableString
+	}{
+		{core.CreditCard{}, "Number", "String/GoString"},
+		{core.CreditCard{}, "CardVerificationCode", ""},
+		{core.PaymentMethodRecacheRequestPaymentMethodCreditCard{}, "VerificationValue", "String/GoString"},
+		{core.RtnDataAdditionalTransactionData{}, "FullPan", ""},
+		{core.PaymentMethodResponse{}, "CreditCardNumber", ""},
+		{core.PaymentMethodResponse{}, "ReplacementCardNumber", ""},
+		{core.PaymentMethodResponse{}, "Cvv", ""},
+		{core.PaymentMethodWriteResponse{}, "CreditCardNumber", ""},
+		{core.PaymentMethodWriteResponse{}, "Cvv", ""},
+		{core.TransactionListPaymentMethod{}, "CreditCardNumber", ""},
+	}
+	for _, tc := range cases {
+		modelType := reflect.TypeOf(tc.model)
+		field, ok := modelType.FieldByName(tc.field)
+		if !ok {
+			t.Errorf("%s has no field %s: a card field was renamed or removed; amend ADR-SDK-020 decision 3", modelType.Name(), tc.field)
+			continue
+		}
+		if tc.redactedBy != "" {
+			if field.Type.Kind() != reflect.String {
+				t.Errorf("%s.%s is %s, want the plain string the SC-1078 String/GoString step redacts", modelType.Name(), tc.field, field.Type)
+			}
+			if _, ok := reflect.TypeOf(tc.model).MethodByName("String"); !ok {
+				t.Errorf("%s has no value-receiver String() method", modelType.Name())
+			}
+			if _, ok := reflect.TypeOf(tc.model).MethodByName("GoString"); !ok {
+				t.Errorf("%s has no value-receiver GoString() method", modelType.Name())
+			}
+			continue
+		}
+		if field.Type != stringPointer && field.Type != nullableString {
+			t.Errorf("%s.%s is %s, want *string or NullableString: fmt would print the card value; extend the SC-1078 String/GoString step (ADR-SDK-020 amendment)", modelType.Name(), tc.field, field.Type)
+		}
 	}
 }
